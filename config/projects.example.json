@@ -1,0 +1,6 @@
+{
+  "web-1": {
+    "app": "社内ポータル（portal.example.com）",
+    "ubuntu": "traefik（リバースプロキシ）"
+  }
+}

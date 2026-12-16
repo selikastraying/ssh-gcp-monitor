@@ -1,0 +1,3 @@
+[
+  {"id": "web-1", "label": "web-1", "host": "203.0.113.10", "user": "ubuntu", "key": "id_ed25519", "key_path": "~/.ssh/id_ed25519"}
+]

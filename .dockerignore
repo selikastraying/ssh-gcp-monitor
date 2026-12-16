@@ -1,0 +1,9 @@
+.git
+.env
+**/__pycache__
+config/
+data/
+docs/
+cache/
+local/
+docker-compose.override.yml

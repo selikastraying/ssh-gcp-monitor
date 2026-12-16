@@ -1,0 +1,27 @@
+# 初回: python3 hostctl.py setup   以後: docker compose up -d --build   停止: docker compose down
+# 画面: http://127.0.0.1:8765（この機械からだけ開けるよう 127.0.0.1 にだけ公開する）
+# 変える値は .env に書く（.env.example を参照）
+services:
+  vm-log-viewer:
+    build: .
+    image: vm-log-viewer:latest
+    ports:
+      - "127.0.0.1:${LV_PORT:-8765}:8765"
+    environment:
+      LV_ALLOWED_HOSTS: "127.0.0.1:${LV_PORT:-8765},localhost:${LV_PORT:-8765}"
+      LV_HEALTH_HOUR: "${LV_HEALTH_HOUR:-9}"
+      LV_METRICS_MINUTES: "${LV_METRICS_MINUTES:-60}"
+      LV_NOTIFY_URL: "${LV_NOTIFY_URL:-}"
+      LV_NOTIFY_KIND: "${LV_NOTIFY_KIND:-}"
+      LV_NOTIFY_MIN: "${LV_NOTIFY_MIN:-mid}"
+      LV_GCP_CLIENT_ID: "${LV_GCP_CLIENT_ID:-}"
+      LV_GCP_CLIENT_SECRET: "${LV_GCP_CLIENT_SECRET:-}"
+      LV_GCP_READONLY: "${LV_GCP_READONLY:-}"
+      TZ: "${LV_TZ:-UTC}"
+    volumes:
+      # SSH の鍵は hosts.json に載っている分だけを docker-compose.override.yml（hostctl.py が生成）で渡す
+      - ${HOME}/.ssh/known_hosts:/ssh/known_hosts:ro
+      - ./config:/app/config:ro
+      - ./data:/app/data
+      - ./docs:/app/docs:ro
+    restart: "no"

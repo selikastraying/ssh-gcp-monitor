@@ -1,0 +1,17 @@
+# 環境ごとの設定（VM の IP・鍵のパス・社内の名前）。例は *.example.json と .env.example
+config/*
+!config/*.example.json
+docker-compose.override.yml
+.env
+
+# 実行時のデータ（ログ由来の情報・Google のトークンを含む）
+data/
+docs/
+cache/
+local/
+
+__pycache__/
+*.pyc
+*.bak*
+*.tmp
+.DS_Store

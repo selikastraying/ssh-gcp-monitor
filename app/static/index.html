@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>VM ログビューア</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/theme.js"></script>
+</head>
+<body>
+<aside id="side">
+  <div class="side-head">
+    <h1>VM ログビューア <span class="ro">読み取り専用</span><button id="theme-btn" class="theme-btn" title="ライト / ダークを切り替えます"></button></h1>
+    <nav id="nav">
+      <a href="#overview" data-view="overview">🏠 概要</a>
+      <a href="#health" data-view="health">🩺 健康診断<span id="health-badge"></span></a>
+      <a href="#usage" data-view="usage">📊 利用状況</a>
+      <a href="#gcp" data-view="gcp">☁️ Google Cloud</a>
+    </nav>
+    <div class="row">
+      <input id="q" type="search" placeholder="システムを検索（Ctrl+K で移動）">
+      <button id="rediscover" title="登録済みの VM に読み取り専用の調査を実行して一覧を更新します">再調査</button>
+    </div>
+    <div class="legend">
+      <span class="badge b-app">APP</span><span class="badge b-db">DB</span><span class="badge b-proxy">PROXY</span><span class="badge b-host">SVC</span><span class="badge b-file">FILE</span>
+      <span class="rc">↻ 再起動回数</span>
+    </div>
+  </div>
+  <div id="tree"></div>
+</aside>
+<main>
+  <section id="view-overview" class="view"><article id="overview" class="doc"></article></section>
+  <section id="view-health" class="view"><article id="health" class="doc"></article></section>
+  <section id="view-usage" class="view"><article id="usage" class="doc"></article></section>
+  <section id="view-gcp" class="view"><article id="gcp" class="doc"></article></section>
+  <section id="view-target" class="view">
+    <div id="head">
+      <div id="title"></div>
+      <nav id="tabs">
+        <a data-tab="log">ログ</a>
+        <a data-tab="access">アクセス</a>
+        <a data-tab="metrics">資源</a>
+        <a data-tab="doc">説明</a>
+      </nav>
+    </div>
+    <section id="pane-log" class="pane">
+      <div id="bar">
+        <div class="controls">
+          <label>範囲
+            <select id="range">
+              <option value="">最新から</option><option value="1h">直近 1 時間</option><option value="6h">直近 6 時間</option>
+              <option value="24h">直近 24 時間</option><option value="7d">直近 7 日</option><option value="custom">期間を指定</option>
+            </select>
+          </label>
+          <span id="custom-range" hidden>
+            <input id="since" type="datetime-local"> 〜 <input id="until" type="datetime-local">
+          </span>
+          <label>行数
+            <select id="lines"><option>100</option><option selected>500</option><option>2000</option><option>5000</option></select>
+          </label>
+          <button id="reload">再読込</button>
+          <label class="tog"><input type="checkbox" id="follow"> 追いかける</label>
+        </div>
+        <div class="controls">
+          <input id="filter" type="search" placeholder="絞り込み（文字列）">
+          <label class="tog"><input type="checkbox" id="onlyerr"> ERROR/WARN のみ</label>
+          <label class="tog" title="数字・ID・IP などを伏せて同じ形の行をまとめ、件数の多い順に並べます"><input type="checkbox" id="patterns"> 型でまとめる</label>
+          <label class="tog"><input type="checkbox" id="pretty"> JSON を整形</label>
+          <label class="tog"><input type="checkbox" id="wrap" checked> 折り返し</label>
+          <label class="tog"><input type="checkbox" id="localtime" checked> 時刻をこのブラウザの時刻で</label>
+        </div>
+        <div id="status"></div>
+      </div>
+      <div id="log" class="wrap"></div>
+    </section>
+    <section id="pane-access" class="pane"><article id="access" class="doc"></article></section>
+    <section id="pane-metrics" class="pane"><article id="metrics" class="doc"></article></section>
+    <section id="pane-doc" class="pane"><article id="docview" class="doc"></article></section>
+  </section>
+</main>
+<dialog id="dlg">
+  <h2 id="dlg-title"></h2>
+  <div id="dlg-body"></div>
+  <form method="dialog" id="dlg-buttons"></form>
+</dialog>
+<dialog id="palette">
+  <input id="pal-q" type="search" placeholder="移動先を入力（IP・コンテナ名・画面の名前）">
+  <div id="pal-list"></div>
+</dialog>
+<div id="vtip" class="vtip" hidden></div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>
