@@ -3,7 +3,7 @@
 **日本語** | [繁體中文](AGENTS.zh-TW.md) | [English](AGENTS.en.md)
 
 このファイルは、Claude Code などの AI エージェントが **このリポジトリをインストールし、ユーザーの VM を読めるようにし、その後の質問に答える** ための手順です。
-人向けの説明は [README.md](README.md) にあります。
+人向けの説明は [README.ja.md](README.ja.md) にあります。
 
 ユーザーへの返事は、ユーザーが使っている言語で書いてください。
 

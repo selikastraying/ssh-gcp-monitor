@@ -3,7 +3,7 @@
 [日本語](AGENTS.md) | [繁體中文](AGENTS.zh-TW.md) | **English**
 
 This file gives AI agents such as Claude Code the steps to **install this repository, make the user's VMs readable, and answer later questions**.
-The guide for people is in [README.en.md](README.en.md).
+The guide for people is in [README.md](README.md).
 
 Reply to the user in the language the user is using.
 
