@@ -18,6 +18,7 @@ DICT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "i
 JP = re.compile(r"[぀-ヿ㐀-鿿]")
 PH = re.compile(r"\{(\d+)\}")
 SPLIT = "（。、"
+PAREN = re.compile(r"(.*?)（(.+)）", re.S)
 
 _cur = contextvars.ContextVar("lv_lang", default=None)
 _dicts = {}
@@ -96,8 +97,10 @@ def _templates(lang):
 def tr(s, lang=None, _depth=0):
     """日本語の文字列 s を、辞書の原文（{n} 入りも含む）と照合して訳す。合わなければそのまま返す。"""
     lang = lang or get()
-    if lang == "ja" or not isinstance(s, str) or not s or not JP.search(s):
+    if lang == "ja" or not isinstance(s, str) or not s:
         return s
+    if not JP.search(s):
+        return _en_punct(s) if lang == "en" else s
     d = _dict(lang)
     if s in d:
         return d[s]
@@ -113,6 +116,12 @@ def tr(s, lang=None, _depth=0):
         return _fill(dst, [args.get(i, "") for i in range(max(order) + 1)])
     if "\n" in s:
         return "\n".join(tr(x, lang, _depth) for x in s.split("\n"))
+    if _depth < 3 and "、" in s:
+        # 「、」で並べた項目（「3306→3306/tcp（MySQL）、9001→9001/tcp（MinIO 管理画面）」など）: 全部の項目が訳せたときだけつなぐ
+        src = s.split("、")
+        parts = [tr(x, lang, _depth + 1) for x in src]
+        if all(_done(x, y) for x, y in zip(src, parts)):
+            return (", " if lang == "en" else "、").join(parts)
     if _depth < 3:
         # つなぎ合わせた文（「利用あり」＋「（記録は 3 日分のみ）」など）: 「（」「。」「、」の前で分け、両側が訳せればつなぐ
         for i, c in enumerate(s):
@@ -127,7 +136,28 @@ def tr(s, lang=None, _depth=0):
                 continue
             sep = " " if lang == "en" and c == "（" and not lt.endswith(" ") and not rt.startswith(" ") else ""
             return lt + sep + rt
+    m = PAREN.fullmatch(s)
+    if m and _depth < 5:
+        # 末尾の括弧（「（MinIO 管理画面）」「8080/tcp（管理画面（traefik ダッシュボード等））」）: 中身と前が訳せれば括弧ごと訳す
+        head, inner = tr(m.group(1), lang, _depth + 1), tr(m.group(2), lang, _depth + 1)
+        if _done(m.group(1), head) and _done(m.group(2), inner):
+            if lang == "en":
+                return head + (" " if head and not head.endswith(" ") else "") + "(" + inner + ")"
+            return head + "（" + inner + "）"
     return s
+
+
+def _done(src, out):
+    """訳せたか。日本語を含まない部分はそのままでよい（繁體中文の訳は漢字を含むので、残った文字では判定しない）。"""
+    return out != src or not JP.search(src)
+
+
+def _en_punct(s):
+    """日本語の残っていない文の全角の括弧・読点を、英語の書き方にする（「8000/tcp（Chroma/API）」→「8000/tcp (Chroma/API)」）。"""
+    if "（" not in s and "）" not in s and "、" not in s:
+        return s
+    s = re.sub(r"(?<=[^\s(（])（", " (", s)
+    return s.replace("（", "(").replace("）", ")").replace("、", ", ")
 
 
 def localize(obj, lang=None, skip=frozenset()):
