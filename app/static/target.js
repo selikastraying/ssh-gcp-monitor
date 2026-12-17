@@ -2,7 +2,8 @@
 import { LOCALE, T } from "./i18n.js";
 import { $, $$, api, bytes, el, fmtTime, helpBox, num } from "./util.js";
 import { A, barChart, legendEl, lineChart, tableEl } from "./charts.js";
-import { findItem, go, targetHash } from "./state.js";
+import { G, findItem, go, loadGcp, loadInv, parseHash, targetHash } from "./state.js";
+import { renderDetail } from "./gres.js";
 import { mdToHtml } from "./md.js";
 import * as chat from "./chat.js";
 
@@ -28,11 +29,28 @@ let token = 0;
 const picked = new Set();      // AI に注目させる行（クリックで選ぶ）
 const lineOf = new WeakMap();  // 表示した行の要素 → 元の行
 
+// 対象ごとに出すタブ。Google Cloud の資源は ログ・資源（Compute Engine だけ）・詳細
+function tabsFor(hid, kind) {
+  if (hid.startsWith("gcp:")) return kind === "gcs" ? ["doc"] : kind === "gce" ? ["log", "metrics", "doc"] : ["log", "doc"];
+  return kind === "docker" ? ["log", "access", "metrics", "doc"] : ["log", "doc"];
+}
+
 export function show(parts, q) {
   const [hid, kind, target, tabIn = "log"] = parts;
-  const tab = kind !== "docker" && (tabIn === "access" || tabIn === "metrics") ? "log" : tabIn;
+  const tabs = tabsFor(hid, kind);
+  const tab = tabs.includes(tabIn) ? tabIn : tabs[0];
   const f = findItem(hid, kind, target);
   if (!f) {
+    if (hid.startsWith("gcp:") && !G.inv[hid.slice(4)]) {   // Google Cloud の一覧がまだ無い: 読んでから出し直す
+      $("#title").textContent = T("読み込み中…");
+      const here = location.hash;
+      loadGcp().then(() => loadInv(hid.slice(4))).then(() => {
+        if (location.hash !== here || parseHash().view !== "t") return;
+        show(parts, q);
+        window.dispatchEvent(new Event("lv-gcp"));   // 左の一覧で選択中の資源を示す
+      });
+      return;
+    }
     $("#title").textContent = T("この対象は一覧にありません（再調査で増えることがあります）");
     return;
   }
@@ -46,8 +64,11 @@ export function show(parts, q) {
   for (const a of $$("#tabs a")) {
     a.href = targetHash(hid, kind, target, a.dataset.tab);
     a.classList.toggle("on", a.dataset.tab === tab);
-    a.hidden = (a.dataset.tab === "access" || a.dataset.tab === "metrics") && kind !== "docker";
+    a.hidden = !tabs.includes(a.dataset.tab);
+    if (a.dataset.tab === "doc") a.textContent = f.h.gcp ? T("詳細") : T("説明");
   }
+  $("#follow").closest("label").hidden = !!f.h.gcp;   // Google Cloud のログは追いかけない（「更新」で読み直す）
+  if (f.h.gcp) $("#follow").checked = false;
   for (const p of $$("#view-target .pane")) p.classList.toggle("on", p.id === `pane-${tab}`);
   if (range) setRange(range);
   chat.setTarget(key);
@@ -396,6 +417,7 @@ export function accessHelp() {
 async function loadMetrics() {
   const box = $("#metrics");
   box.textContent = "";
+  if (cur.host.gcp) return loadGcpMetrics(box);
   const j = await api("/api/metrics?" + new URLSearchParams({ host: cur.hid, container: cur.target, days: 7 }));
   if (!j.ok) { box.append(el("div", { className: "none", textContent: j.error })); return; }
   const pts = j.points || [];
@@ -411,10 +433,28 @@ async function loadMetrics() {
     lineChart(pts.map((p) => [p[0], p[1]]), { title: T("CPU 使用率（%・1 CPU = 100）"), fmt: (v) => `${+v.toFixed(1)}` })));
 }
 
+// Compute Engine の CPU・メモリ・ディスク（Cloud Monitoring。メモリとディスクは Ops Agent が入っている VM だけ）
+async function loadGcpMetrics(box) {
+  box.append(el("div", { className: "none", textContent: T("読み込み中…") }));
+  const my = `${cur.hid}|${cur.target}`;
+  const j = await api("/api/gcp/metrics?" + new URLSearchParams({ project: cur.host.gcp, name: cur.target, days: 7 }));
+  if (`${cur.hid}|${cur.target}` !== my) return;
+  box.textContent = "";
+  if (!j.ok) { box.append(el("div", { className: "none", textContent: j.error })); return; }
+  box.append(el("h2", { className: "vz-h", textContent: T("{0} の資源（過去 7 日・Cloud Monitoring）", cur.target) }));
+  const pct = (v) => `${+v.toFixed(1)}%`;
+  const charts = [[T("CPU 使用率"), j.cpu], [T("メモリ使用率"), j.mem], [T("ディスク使用率（最も使っているディスク）"), j.disk]]
+    .filter(([, pts]) => pts && pts.length).map(([title, pts]) => lineChart(pts, { title, fmt: pct, max: 100 }));
+  if (!charts.length) { box.append(el("p", { className: "muted", textContent: T("この期間の計測がありません。") })); return; }
+  box.append(el("div", { className: "line-grid" }, ...charts));
+  if (!(j.mem && j.mem.length)) box.append(el("p", { className: "muted", textContent: T("メモリとディスクは、VM に Ops Agent が入っているときだけ記録されます。") }));
+}
+
 // ---------------------------------------------------------------- 説明（生成済みの文書）
 async function loadDoc() {
   const box = $("#docview");
   box.textContent = "";
+  if (cur.host.gcp) { renderDetail(box, cur.host.gcp, cur.kind, cur.item.gcp); return; }
   const project = cur.item.project;
   if (!project || !(cur.host.docs || []).includes(project)) {
     box.append(el("div", { className: "none", textContent: T("このシステムの説明文書はありません（docs/<VM の id>/<compose 名>/ に置いた文書を表示します）。") }));

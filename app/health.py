@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 import access
 import domains
+import gcp_health
 import metrics
 import notify
 from common import Job, data_path, load_hosts, log, now_iso, read_json, run_remote, write_json
@@ -308,22 +309,30 @@ def run_all(hosts):
         domains.findings(doms, add, access.domain_hits)
         access.domain_findings(hosts, add)
         JOB.progress("domains", f"完了（{len(doms)} 件）")
+        # Google Cloud（ログインしているときだけ）
+        pg = (prev or {}).get("gcp") or {}
+        gres = gcp_health.run_all(pg, JOB.progress)
+        for pid, d in gres.items():
+            pp = pg.get(pid)
+            findings += gcp_health.judge(pid, d, None if not pp or pp.get("error") else pp)
         prev_keys = {f["key"] for f in (prev or {}).get("findings", [])}
         for f in findings:
             f["new"] = bool(prev) and f["key"] not in prev_keys
         keys = {f["key"] for f in findings}
         gone = [f for f in (prev or {}).get("findings", []) if f["key"] not in keys and f["sev"] in ("high", "mid")]
-        findings.sort(key=lambda f: (SEV_ORDER[f["sev"]], not f["new"], f["host"], f["target"]))
+        findings.sort(key=lambda f: (SEV_ORDER[f["sev"]], not f["new"], f["host"], str(f["target"])))
         run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
         run = {"run_id": run_id, "run_at": now_iso(), "previous": (prev or {}).get("run_id"),
                "summary": {hid: {"ip": hosts[hid]["host"], "label": hosts[hid]["host"], "error": d.get("error"), "elapsed": d.get("elapsed")}
                            for hid, d in results.items()},
-               "findings": findings, "resolved": gone, "hosts": results, "domains": doms}
+               "findings": findings, "resolved": gone, "hosts": results, "domains": doms, "gcp": gres}
+        for pid, d in gres.items():
+            run["summary"][f"gcp:{pid}"] = {"ip": f"☁ {d.get('name') or pid}", "label": d.get("name") or pid, "gcp": True, "error": d.get("error")}
         write_json(os.path.join(HEALTH_DIR, f"{run_id}.json"), run)
         for old in list_runs()[KEEP_RUNS:]:
             os.remove(os.path.join(HEALTH_DIR, f"{old}.json"))
         try:
-            notify.on_run(run, load_acks(), lambda hid: hosts.get(hid, {}).get("host", hid))
+            notify.on_run(run, load_acks(), lambda hid: hosts.get(hid, {}).get("host") or run["summary"].get(hid, {}).get("ip", hid))
         except Exception as e:  # noqa: BLE001
             log("health", f"通知に失敗: {e}")
         log("health", f"run {run_id}: findings={len(findings)} domains={len(doms)}")
@@ -344,6 +353,7 @@ def view(run):
     out["findings"] = [dict(_short(f), ack=acks.get(f["key"])) for f in run["findings"]]
     # 同じ種類の指摘に共通の対処は、指摘ごとではなく 1 回だけ出す
     out["hints"] = {r: HINTS[r] for r in dict.fromkeys(f["rule"] for f in run["findings"]) if r in HINTS}
+    out["gcp"] = {pid: gcp_summary(d) for pid, d in (run.get("gcp") or {}).items()}
     out["hosts"] = {}
     for hid, d in run["hosts"].items():
         if d.get("error"):
@@ -353,6 +363,21 @@ def view(run):
                                                     "docker_df", "swap_procs", "errors", "elapsed")}
         out["hosts"][hid]["containers"] = summarize_containers(d)
     return out
+
+
+def gcp_summary(d):
+    """健康診断の画面のカード用: Google Cloud の 1 プロジェクトの数字。"""
+    if d.get("error"):
+        return {"name": d.get("name"), "error": d["error"]}
+    rs = list((d.get("resources") or {}).values())
+    by = {}
+    for r in rs:
+        by[r["kind"]] = by.get(r["kind"], 0) + 1
+    # API が無効なだけ（使っていない）のものは数えず、権限が無くて読めないものだけ
+    unreadable = [k for k, v in (d.get("errors") or {}).items() if v and not (isinstance(v, dict) and v.get("disabled"))]
+    return {"name": d.get("name"), "count": by, "unreadable": unreadable,
+            "running": sum(1 for r in rs if r["state"] in ("RUNNING", "READY", "RUNNABLE")),
+            "err_lines": sum((r.get("log") or {}).get("err", 0) for r in rs), "warnings": d.get("warnings") or []}
 
 
 def status():

@@ -30,7 +30,7 @@ AI 會依照 [AGENTS.md](AGENTS.md) 的步驟，完成前提確認、啟動、�
 | 📈 資源變化 | 定期量測 VM 與容器的 CPU・記憶體・swap・磁碟（預設每 60 分鐘）。預估磁碟何時會滿 |
 | 📊 使用狀況 | 從日誌（應用程式與 traefik 的存取日誌）推估每個 compose 是「有在使用 / 偶爾 / 沒有跡象 / 無法判定 / 已停止」。每日圖表（點擊長條即可看當天的日誌）、5xx・回應時間、探測多台 VM 的 IP |
 | 🔔 通知 | 健康檢查出現新的指出項目時，傳送到 Slack・Discord・ntfy・任意 Webhook（選用） |
-| ☁️ Google Cloud | 登入 Google 後，列出可見專案的 Compute Engine VM・Cloud Run・Cloud SQL・Cloud Storage 與其日誌，以及公開過度的指出項目。可啟動・停止 VM 與 Cloud SQL（輸入名稱確認，並留下紀錄） |
+| ☁️ Google Cloud | 分頁只顯示連線狀況（帳號・權限・可見專案數）。登入 Google 後，可見的專案會在左側清單中與 VM 並列於同一層；展開後依種類顯示 Compute Engine VM・Cloud Run・Cloud SQL・Cloud Storage。點擊資源可看詳細資料・日誌（儲存桶為內容）・公開過度的指出項目。可啟動・停止 VM 與 Cloud SQL（輸入名稱確認，並留下紀錄） |
 | 從 AI 使用 | 透過 MCP 伺服器（`mcp_server.py`），讓 Claude 等讀取日誌・健康檢查・資源・使用狀況・Google Cloud |
 | 💬 詢問 AI（選用） | 在日誌畫面右側的欄位，針對顯示中的日誌與選取的行提問（「說明這段日誌」「錯誤的原因？」）。可接上自己的 API 金鑰（Anthropic），或 OpenAI 相容的 API・本機的 LLM（Ollama 等）。預設停用 |
 | 顯示 | 深色模式（預設）／淺色。顯示語言為日本語・繁體中文・English（在畫面右上切換。CLI・MCP 用 `LV_LANG`） |
@@ -152,7 +152,7 @@ python3 hostctl.py gcp login
 
 在瀏覽器登入 Google 後，gcloud 的 Application Default Credentials（ADC）會以唯讀方式交給檢視器。
 沒有 gcloud 的話，可用 `./bootstrap.sh --install --gcloud` 安裝。在沒有瀏覽器的機器（SSH 登入的伺服器等）上，請在手邊的瀏覽器開啟顯示的 URL，並貼上顯示的代碼（請在自己的終端機執行）。
-不使用啟動・停止的話，加上 `--readonly`（只以 `cloud-platform.read-only` 權限登入，並停用操作）。要停止時執行 `python3 hostctl.py gcp off`。
+不使用啟動・停止的話，加上 `--readonly`（檢視器會拒絕啟動・停止。gcloud 的 ADC 必須使用 `cloud-platform` 權限，因此權杖本身的權限不變；想讓權杖也是唯讀時請用方法 2）。要停止時執行 `python3 hostctl.py gcp off`。
 
 **方法 2：從畫面登入**
 
@@ -160,7 +160,17 @@ python3 hostctl.py gcp login
 寫入 `.env` 的 `LV_GCP_CLIENT_ID` 與 `LV_GCP_CLIENT_SECRET` 後執行 `docker compose up -d`。從畫面上的「使用 Google 登入」以 PKCE 登入，
 權杖會保存在 `data/gcp/token.json`（只在這台機器內・權限 600）。
 
-使用的 API：Cloud Resource Manager・Compute Engine・Cloud Run Admin・Cloud SQL Admin・Cloud Storage・Cloud Logging。專案中未啟用的 API，該欄會顯示「已停用」。
+使用的 API：Cloud Resource Manager・Compute Engine・Cloud Run Admin・Cloud SQL Admin・Cloud Storage・Cloud Logging。專案中未啟用或沒有權限的 API，會在左側清單的該分類顯示「API 未啟用」「無法讀取（沒有權限）」。
+日誌以目標專案作為 quota project 讀取（使用 gcloud 共用的配額很快就會 quota exceeded）。若在該專案沒有 `serviceusage.services.use` 權限，則不指定而讀取。
+左側清單的 VM 與專案預設為收合。展開過的項目會依瀏覽器記住。
+
+**資源畫面與健康檢查（只讀取）**
+
+- 點擊資源會以與 VM 容器相同的畫面開啟。Compute Engine・Cloud Run・Cloud SQL 有「日誌」（Cloud Logging。期間・篩選・只看 ERROR/WARN・詢問 AI）與「詳細資料」，Compute Engine 另有「資源」（Cloud Monitoring 的 CPU・記憶體・磁碟，過去 7 天）。儲存桶只有「詳細資料」（內容）。沒有追蹤顯示。
+- 健康檢查會在與 VM 相同的執行中（每天・「立即執行」）一併檢查可見的專案（最多 30 個）：資源設定的指出項目（公開過度・沒有備份）、Cloud Run・Cloud SQL 的狀態、最近 24 小時看似錯誤的日誌（每個資源最新的 2000 筆。以與 VM 相同的「型態」計算，判定入侵痕跡・記憶體不足・登入失敗・新種類的錯誤）、Compute Engine 的記憶體・磁碟使用率。「新」「已知」與通知也與 VM 相同。
+- Compute Engine 的 OS 日誌（syslog）・記憶體・磁碟，只有在 VM 安裝了 **Ops Agent** 時才會送到 Cloud Logging・Cloud Monitoring。沒有安裝的 VM 只有 CPU 與序列埠輸出。VM 內 Docker 容器的日誌，Ops Agent 預設不會送出（想看容器日誌時，請以 SSH 登錄該 VM）。
+- 磁碟使用率以排除 snap 等 loop 裝置後、使用量最高的裝置判定。
+- 檢查 1 個專案依資源數量需要數十秒，並會使用 Cloud Logging・Cloud Monitoring 的讀取配額。
 
 ## 詢問 AI（選用）
 

@@ -1,11 +1,12 @@
 // 入口: 左の一覧、画面の切り替え（URL の #）、再調査、テーマ、Ctrl+K の移動。
 import { LANGS, T, lang, setLang, translateDom } from "./i18n.js";
 import { $, $$, api, el, fmtTime, showDialog } from "./util.js";
-import { S, go, hostIp, loadHosts, parseHash, targetHash } from "./state.js";
+import { G, GKINDS, S, gcpHash, go, hostIp, loadGcp, loadHosts, loadInv, parseHash, targetHash } from "./state.js";
 import * as overview from "./overview.js";
 import * as health from "./health.js";
 import * as usage from "./usage.js";
 import * as gcp from "./gcp.js";
+import { gStatus } from "./gres.js";
 import * as target from "./target.js";
 
 const ROLE = { app: "APP", db: "DB", proxy: "PROXY", host: "SVC", file: "FILE" };
@@ -16,6 +17,10 @@ let active = null;
 
 function route() {
   const { view, parts, q } = parseHash();
+  if (view === "g" && parts.length >= 3) {   // 以前の URL（#g/<プロジェクト>/<一覧のキー>/<名前>）
+    const k = GKINDS.find((x) => x[0] === parts[1]);
+    if (k) { location.replace(gcpHash(parts[0], k[1], parts[2])); return; }
+  }
   const name = VIEWS[view] ? view : "overview";
   if (active && active !== VIEWS[name]) active.hide();
   active = VIEWS[name];
@@ -26,15 +31,31 @@ function route() {
 }
 
 // ---------------------------------------------------------------- 左の一覧
+// VM と Google Cloud のプロジェクトを同じ階層に並べる。どれも既定で閉じ、利用者が開いたものだけを覚える
+const OPEN_KEY = "lv-tree-open";
+const opened = new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]"));
+function node(key, forceOpen, summary, onOpen) {
+  const det = el("details", { className: "host", open: forceOpen || opened.has(key) }, summary);
+  summary.addEventListener("click", () => {
+    const willOpen = !det.open;
+    if (willOpen) opened.add(key); else opened.delete(key);
+    localStorage.setItem(OPEN_KEY, JSON.stringify([...opened]));
+    if (willOpen && onOpen) onOpen();
+  });
+  return det;
+}
+
 function renderTree() {
   const q = $("#q").value.trim().toLowerCase();
   const cur = target.current();
-  const onTarget = parseHash().view === "t";
+  const { view, parts } = parseHash();
+  const onTarget = view === "t";
   const tree = $("#tree");
   tree.textContent = "";
   for (const h of S.hosts) {
     const count = h.groups.reduce((n, g) => n + g.items.length, 0);
-    const det = el("details", { className: "host", open: true },
+    const hasSel = onTarget && cur && cur.hid === h.id;
+    const det = node(`h:${h.id}`, !!q || hasSel,
       el("summary", {}, el("span", { textContent: h.host }),
         el("span", { className: "hmeta", textContent: T("{0} 件", count), title: T("調査: {0}", fmtTime(h.discovered_at)) })));
     if (h.error) det.append(el("div", { className: "err", textContent: h.error }));
@@ -61,6 +82,46 @@ function renderTree() {
     if (q && !shown && !h.error) continue;
     tree.append(det);
   }
+  if (G.status && G.status.signed_in) for (const p of G.projects || []) gcpNode(tree, p, q, onTarget && cur && cur.hid === `gcp:${p.id}` ? cur : null);
+}
+
+// Google Cloud のプロジェクト 1 つ（資源は開いたときに読む）
+function gcpNode(tree, p, q, sel) {
+  const inv = G.inv[p.id];
+  const count = inv && inv.ok ? GKINDS.reduce((n, [k]) => n + (inv[k] || []).length, 0) : null;
+  const hasSel = !!sel;
+  const label = p.name && p.name !== p.id ? p.name : p.id;
+  const det = node(`p:${p.id}`, (!!q && !!inv) || hasSel,
+    el("summary", { title: p.id }, el("span", { textContent: `☁ ${label}` }),
+      el("span", { className: "hmeta", textContent: count == null ? "GCP" : T("{0} 件", count) })),
+    () => { if (!inv) loadInv(p.id).then(renderTree); });
+  if (!inv) {
+    if (q && !`${p.id} ${label}`.toLowerCase().includes(q)) return;
+    det.append(el("div", { className: "gname", textContent: G.loading[p.id] ? T("読み込み中…") : T("開くと資源を読み込みます") }));
+    if (det.open || hasSel) loadInv(p.id).then(renderTree);   // 同じプロジェクトの読み込みは 1 回にまとまる
+    tree.append(det);
+    return;
+  }
+  if (!inv.ok) det.append(el("div", { className: "err", textContent: inv.error }));
+  let shown = 0;
+  for (const [k, kind, title, badge] of GKINDS) {
+    const err = inv.ok && inv.errors[k];
+    const items = (inv[k] || []).filter((r) => !q || `${p.id} ${label} ${title} ${r.name}`.toLowerCase().includes(q));
+    if (!items.length && (q || !err)) continue;
+    const gd = el("div", { className: "group" }, el("div", { className: "gname", textContent: title }));
+    if (err) gd.append(el("div", { className: "gerr", textContent: err.disabled ? T("API が無効です") : T("読めません（権限なし）"), title: err.error }));
+    for (const r of items) {
+      const s = gStatus(k, r);
+      const row = el("a", { className: "item" + (s && !s[1] ? " stopped" : ""), href: gcpHash(p.id, kind, r.name), title: s ? s[0] : "" },
+        el("span", { className: `badge b-g${k}`, textContent: badge }), el("span", { className: "iname", textContent: r.name }));
+      if (hasSel && sel.kind === kind && sel.target === r.name) row.classList.add("sel");
+      gd.append(row);
+      shown++;
+    }
+    det.append(gd);
+  }
+  if (q && !shown) return;
+  tree.append(det);
 }
 
 async function rediscover() {
@@ -90,6 +151,9 @@ function paletteItems() {
   const items = [[T("🏠 概要"), "#overview"], [T("🩺 健康診断"), "#health"], [T("📊 利用状況"), "#usage"], ["☁️ Google Cloud", "#gcp"]];
   for (const h of S.hosts) for (const g of h.groups) for (const it of g.items) {
     items.push([`${it.label}　${h.host}${g.title ? " · " + g.title : ""}`, targetHash(h.id, it.kind, it.target, "log")]);
+  }
+  for (const [pid, inv] of Object.entries(G.inv)) if (inv.ok) for (const [k, kind, title] of GKINDS) for (const r of inv[k] || []) {
+    items.push([`${r.name}　☁ ${pid} · ${title}`, gcpHash(pid, kind, r.name)]);
   }
   return items;
 }
@@ -148,8 +212,10 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
 });
 window.addEventListener("hashchange", route);
+window.addEventListener("lv-gcp", renderTree);
 target.bindLogControls();
 renderThemeBtn();
 await loadHosts();
 route();
+loadGcp().then(renderTree);
 health.load();

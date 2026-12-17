@@ -315,3 +315,13 @@ button.cite.wait, button.cite.none { color:var(--muted); }
 #log .l.pick { background:#1f3350; box-shadow:inset 3px 0 0 var(--accent); }
 
 .fd-hint { font-size:12px; color:var(--muted); margin:2px 0 6px; }
+
+/* Google Cloud の資源（左の一覧と資源の画面） */
+.b-gvms { background:#e8f0fe; color:#1967d2; } .b-grun { background:#e6f4ea; color:#137333; }
+.b-gsql { background:#fce8e6; color:#c5221f; } .b-gbuckets { background:#fef7e0; color:#b06000; }
+:root[data-theme="dark"] .b-gvms { background:#1f3350; color:#8ab4f8; } :root[data-theme="dark"] .b-grun { background:#1e3a28; color:#81c995; }
+:root[data-theme="dark"] .b-gsql { background:#3c1f1f; color:#f28b82; } :root[data-theme="dark"] .b-gbuckets { background:#3d3214; color:#fdd663; }
+.item.stopped .iname { color:var(--muted); }
+.gerr { color:var(--muted); font-size:11px; padding:0 8px 2px; }
+.tbl.kv { width:auto; margin:8px 0 10px; } .tbl.kv th { text-align:left; font-weight:normal; color:var(--muted); padding-right:16px; }
+.row.acts { gap:6px; flex-wrap:wrap; }

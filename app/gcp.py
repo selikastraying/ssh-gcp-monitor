@@ -7,9 +7,11 @@ Google Cloud の資源（Compute Engine・Cloud Run・Cloud SQL・Cloud Storage�
 操作（起動・停止など）は名前の入力で確認し、data/gcp/audit.jsonl に記録する。LV_GCP_READONLY=1 で操作を無効にする。
 """
 import base64
+import calendar
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -37,6 +39,7 @@ RUN = "https://run.googleapis.com/v2"
 SQL = "https://sqladmin.googleapis.com/v1"
 GCS = "https://storage.googleapis.com/storage/v1"
 LOGGING = "https://logging.googleapis.com/v2"
+MONITORING = "https://monitoring.googleapis.com/v3"
 
 _lock = threading.Lock()
 _access = {"token": None, "exp": 0, "source": None}
@@ -311,21 +314,225 @@ def logs(project, kind, name, ident="", severity="", hours=24, limit=300):
     flt = LOG_FILTERS[kind].format(name=name, project=project, id=ident) + f' AND timestamp>="{since}"'
     if severity:
         flt += f" AND severity>={severity}"
-    r = call("POST", f"{LOGGING}/entries:list", {"resourceNames": [f"projects/{project}"], "filter": flt,
-                                                  "orderBy": "timestamp desc", "pageSize": limit})
-    out = []
-    for e in reversed(r.get("entries") or []):
-        msg = e.get("textPayload")
-        if msg is None and e.get("jsonPayload") is not None:
-            jp = e["jsonPayload"]
-            msg = jp.get("message") or json.dumps(jp, ensure_ascii=False)
-        if msg is None and e.get("httpRequest"):
-            h = e["httpRequest"]
-            msg = f'{h.get("requestMethod")} {h.get("requestUrl")} {h.get("status")} {h.get("latency", "")}'
-        if msg is None and e.get("protoPayload"):
-            msg = (e["protoPayload"].get("methodName") or "") + " " + str(e["protoPayload"].get("status") or "")
-        out.append(f'{e.get("timestamp", "")[:23]} {e.get("severity", "DEFAULT"):<8} {msg}')
+    body = {"resourceNames": [f"projects/{project}"], "filter": flt, "orderBy": "timestamp desc", "pageSize": limit}
+    # gcloud の ADC は quota project が無いと gcloud 共有の割り当てで数えられ、すぐ quota exceeded になる。
+    # 対象のプロジェクトを quota project にし、その権限（serviceusage.services.use）が無ければ付けずに呼び直す
+    try:
+        r = call("POST", f"{LOGGING}/entries:list", body, quota_project=project)
+    except GcpError as e:
+        if e.status not in (400, 403):
+            raise
+        r = call("POST", f"{LOGGING}/entries:list", body)
+    return [f'{e.get("timestamp", "")[:23]} {e.get("severity", "DEFAULT"):<8} {entry_text(e)}' for e in reversed(r.get("entries") or [])]
+
+
+def entry_text(e):
+    """ログの 1 件から本文を取り出す（textPayload・jsonPayload.message・HTTP 要求・監査ログの順）。"""
+    msg = e.get("textPayload")
+    if msg is None and e.get("jsonPayload") is not None:
+        jp = e["jsonPayload"]
+        msg = jp.get("message") or jp.get("msg") or json.dumps(jp, ensure_ascii=False)
+    if msg is None and e.get("httpRequest"):
+        h = e["httpRequest"]
+        msg = f'{h.get("requestMethod")} {h.get("requestUrl")} {h.get("status")} {h.get("latency", "")}'
+    if msg is None and e.get("protoPayload"):
+        msg = (e["protoPayload"].get("methodName") or "") + " " + str(e["protoPayload"].get("status") or "")
+    return str(msg or "").replace("\n", " ⏎ ")[:4000]
+
+
+# ---------------------------------------------------------------- ログ画面・健康診断から使う（読み取りだけ）
+# 左の一覧の種類 → Cloud Logging の資源の条件
+KIND_KEYS = {"gce": "vms", "run": "run", "sql": "sql", "gcs": "buckets"}
+_inv_cache = {}   # project → (取得時刻, inventory)
+
+
+def inventory_cached(project, ttl=300):
+    t, v = _inv_cache.get(project, (0, None))
+    if v is None or time.time() - t > ttl:
+        v = inventory(project)
+        _inv_cache[project] = (time.time(), v)
+    return v
+
+
+def resource(project, kind, name):
+    """一覧にある資源なら、その辞書を返す（無ければ None）。"""
+    key = KIND_KEYS.get(kind)
+    if not key:
+        return None
+    return next((r for r in inventory_cached(project).get(key) or [] if r["name"] == name), None)
+
+
+def resource_filter(project, kind, r):
+    if kind == "gce":
+        return f'resource.type="gce_instance" AND resource.labels.instance_id="{r["id"]}"'
+    if kind == "run":
+        return f'resource.type="cloud_run_revision" AND resource.labels.service_name="{r["name"]}"'
+    if kind == "sql":
+        return f'resource.type="cloudsql_database" AND resource.labels.database_id="{project}:{r["name"]}"'
+    raise GcpError(400, "この種類の資源にはログがありません")
+
+
+def _iso(v, default_hours=None):
+    """'2h' '3d' '30m' や ISO 8601 を、Cloud Logging に渡せる RFC 3339 にする。"""
+    if not v:
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - default_hours * 3600)) if default_hours else None
+    m = re.match(r"^(\d+)([mhd])$", v)
+    if m:
+        sec = int(m.group(1)) * {"m": 60, "h": 3600, "d": 86400}[m.group(2)]
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - sec))
+    return v
+
+
+def entries(project, flt, limit=1000, order="desc"):
+    """entries:list をページ送りしながら最大 limit 件取る。対象のプロジェクトを quota project にする（無理なら付けない）。"""
+    body = {"resourceNames": [f"projects/{project}"], "filter": flt, "orderBy": f"timestamp {order}",
+            "pageSize": min(1000, limit)}
+    out, qp = [], project
+    while len(out) < limit:
+        try:
+            r = call("POST", f"{LOGGING}/entries:list", body, quota_project=qp)
+        except GcpError as e:
+            if qp and e.status in (400, 403):
+                qp = None
+                continue
+            raise
+        out += r.get("entries") or []
+        if not r.get("nextPageToken"):
+            break
+        body["pageToken"] = r["nextPageToken"]
+    return out[:limit]
+
+
+def log_lines(project, kind, name, lines=500, since=None, until=None):
+    """ログ画面用: 新しい側から lines 件を、古い順の「時刻 重大度 本文」の行で返す。期間の指定が無ければ 7 日。"""
+    r = resource(project, kind, name)
+    if not r:
+        raise GcpError(404, f"一覧にない資源: {kind}/{name}")
+    flt = resource_filter(project, kind, r) + f' AND timestamp>="{_iso(since, 24 * 7)}"'
+    if until:
+        flt += f' AND timestamp<"{_iso(until)}"'
+    es = entries(project, flt, limit=lines)
+    return [f'{e.get("timestamp", "")} {e.get("severity", "DEFAULT"):<8} {entry_text(e)}' for e in reversed(es)]
+
+
+# 本文から探すエラーの語（syslog は重大度が DEFAULT のままなので、本文で見る）
+ERROR_WORDS = r"(?i)(error|exception|fatal|traceback|panic|segfault|out of memory|oom-kill|killed process|failed password|authentication failed|invalid user)"
+
+
+def error_entries(project, kind, r, hours=24, limit=2000):
+    """健康診断用: 1 つの資源の直近のエラーらしいログ（新しい側から最大 limit 件）。"""
+    flt = (resource_filter(project, kind, r) + f' AND timestamp>="{_iso(None, hours)}" AND (severity>=ERROR OR '
+           f'(severity<=INFO AND (textPayload=~"{ERROR_WORDS}" OR jsonPayload.message=~"{ERROR_WORDS}")))')
+    return entries(project, flt, limit=limit)
+
+
+def entry_resource(project, e):
+    """ログの 1 件が、どの資源（種類, 名前）のものか。"""
+    res = e.get("resource") or {}
+    lab = res.get("labels") or {}
+    t = res.get("type")
+    if t == "gce_instance":
+        return "gce", (e.get("labels") or {}).get("compute.googleapis.com/resource_name") or lab.get("instance_id")
+    if t == "cloud_run_revision":
+        return "run", lab.get("service_name")
+    if t == "cloudsql_database":
+        return "sql", (lab.get("database_id") or "").split(":", 1)[-1]
+    return None, None
+
+
+# Cloud Monitoring の指標（Compute Engine）。メモリとディスクは Ops Agent が入っている VM だけ
+GCE_METRICS = [
+    ("cpu", "compute.googleapis.com/instance/cpu/utilization", "", 100.0),
+    ("mem", "agent.googleapis.com/memory/percent_used", ' AND metric.labels.state="used"', 1.0),
+    ("disk", "agent.googleapis.com/disk/percent_used", ' AND metric.labels.state="used"', 1.0),
+]
+# snap などの読み取り専用の loop デバイスは常に 100% なので数えない
+SKIP_DEVICE = re.compile(r"^/dev/loop|^tmpfs|^overlay|^shm|^/dev/sr")
+
+
+def _series(project, mtype, extra, start, end, align_sec, reducer="REDUCE_MEAN", group=None):
+    params = {"filter": f'metric.type="{mtype}"{extra}', "interval.startTime": start, "interval.endTime": end,
+              "aggregation.alignmentPeriod": f"{align_sec}s", "aggregation.perSeriesAligner": "ALIGN_MEAN"}
+    if group:
+        params["aggregation.crossSeriesReducer"] = reducer
+        params["aggregation.groupByFields"] = group
+    out, token = [], None
+    for _ in range(10):
+        if token:
+            params["pageToken"] = token
+        try:
+            r = call("GET", f"{MONITORING}/projects/{project}/timeSeries", params=params, quota_project=project)
+        except GcpError as e:
+            if e.status not in (400, 403):
+                raise
+            r = call("GET", f"{MONITORING}/projects/{project}/timeSeries", params=params)
+        out += r.get("timeSeries") or []
+        token = r.get("nextPageToken")
+        if not token:
+            break
     return out
+
+
+def _pt_value(p):
+    v = p.get("value") or {}
+    return v.get("doubleValue", v.get("int64Value"))
+
+
+def gce_metrics(project, name, days=7):
+    """資源のタブ用: 1 台の CPU・メモリ・ディスク使用率（%）の推移。[[UNIX 秒, 値], ...]（古い順）"""
+    r = resource(project, "gce", name)
+    if not r:
+        raise GcpError(404, f"一覧にない資源: gce/{name}")
+    end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    start = _iso(f"{days}d")
+    align = 3600 if days > 2 else 600
+    out = {}
+    for key, mtype, extra, scale in GCE_METRICS:
+        ts = _series(project, mtype, extra + f' AND resource.labels.instance_id="{r["id"]}"', start, end, align,
+                     reducer="REDUCE_MAX", group=None if key == "disk" else "resource.labels.instance_id")
+        pts = {}
+        for s in ts:
+            if SKIP_DEVICE.match(((s.get("metric") or {}).get("labels") or {}).get("device", "")):
+                continue
+            for p in s.get("points") or []:
+                t = (p.get("interval") or {}).get("endTime", "")
+                v = _pt_value(p)
+                if v is None:
+                    continue
+                sec = _parse_rfc3339(t)
+                pts[sec] = max(pts.get(sec, 0), round(float(v) * scale, 1))
+        out[key] = sorted(pts.items())
+    return out
+
+
+def gce_latest(project, hours=1):
+    """健康診断用: プロジェクトの全 VM のいまのメモリ使用率とディスク使用率（%。最も使っているデバイス）。
+    {instance_id: {"mem":, "disk":, "disk_device":}}"""
+    end = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    start = _iso(f"{hours}h")
+    out = {}
+    for key, mtype, extra, scale in GCE_METRICS[1:]:
+        for s in _series(project, mtype, extra, start, end, hours * 3600, reducer="REDUCE_MAX",
+                         group=None if key == "disk" else "resource.labels.instance_id"):
+            iid = ((s.get("resource") or {}).get("labels") or {}).get("instance_id")
+            dev = ((s.get("metric") or {}).get("labels") or {}).get("device", "")
+            pts = s.get("points") or []
+            if not iid or not pts or _pt_value(pts[0]) is None or SKIP_DEVICE.match(dev):
+                continue
+            v = round(float(_pt_value(pts[0])) * scale, 1)
+            cur = out.setdefault(iid, {})
+            if v >= cur.get(key, -1):
+                cur[key] = v
+                if key == "disk":
+                    cur["disk_device"] = dev
+    return out
+
+
+def _parse_rfc3339(t):
+    try:
+        return calendar.timegm(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return 0
 
 
 def serial(project, zone, name):

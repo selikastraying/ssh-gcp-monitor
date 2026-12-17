@@ -194,6 +194,13 @@ class Handler(BaseHTTPRequestHandler):
             until = inv.parse_time(qs.get("until", [""])[0])
         except ValueError as e:
             return None, str(e)
+        if hid.startswith("gcp:"):   # Google Cloud の資源（Compute Engine・Cloud Run・Cloud SQL）
+            err = self._gcp_check(hid, kind, target)
+            if err:
+                return None, err
+            if lines not in inv.LINE_CHOICES:
+                return None, f"行数は {inv.LINE_CHOICES} のどれか: {lines!r}"
+            return ({"id": hid, "gcp": hid[4:]}, kind, target, lines, since, until), None
         if hid not in hosts:
             return None, f"不明な VM: {hid!r}"
         if lines not in inv.LINE_CHOICES:
@@ -207,6 +214,20 @@ class Handler(BaseHTTPRequestHandler):
         if (kind, target) not in allowed:
             return None, f"一覧にない対象: kind={kind!r} target={target!r}（再調査すると増えることがあります）"
         return (hosts[hid], kind, target, lines, since, until), None
+
+    def _gcp_check(self, hid, kind, target):
+        """Google Cloud の資源を指す host=gcp:<プロジェクト>・kind・target を確かめる。問題があればエラー文。"""
+        project = hid[4:]
+        if not GCP_ID_RE.match(project) or kind not in ("gce", "run", "sql") or not re.match(r"^[\w.\-]{1,222}$", target or ""):
+            return f"不正な対象: host={hid!r} kind={kind!r} target={target!r}"
+        if not gcp.status().get("signed_in"):
+            return "Google Cloud にログインしていません"
+        try:
+            if not gcp.resource(project, kind, target):
+                return f"一覧にない対象: kind={kind!r} target={target!r}"
+        except gcp.GcpError as e:
+            return gcp.api_error(e).get("error")
+        return None
 
     # --- ルーティング
     def do_GET(self):
@@ -280,6 +301,14 @@ class Handler(BaseHTTPRequestHandler):
         if err:
             return self._json(400, {"error": err})
         h, kind, target, lines, since, until = t
+        if h.get("gcp"):
+            t0 = time.time()
+            try:
+                out = gcp.log_lines(h["gcp"], kind, target, lines, since, until)
+            except gcp.GcpError as e:
+                return self._json(e.status if 400 <= e.status < 600 else 500, {"error": gcp.api_error(e).get("error")})
+            log("logs", f"{h['id']} {kind}:{target} n={lines} since={since} until={until} -> {len(out)}")
+            return self._json(200, {"lines": out, "rc": 0, "elapsed": round(time.time() - t0, 2)})
         sem = host_sem(h["id"])
         if not sem.acquire(timeout=10):
             return self._json(429, {"error": "この VM への接続が混み合っています。少し待ってから再読込してください"})
@@ -314,6 +343,8 @@ class Handler(BaseHTTPRequestHandler):
         if err:
             return self._sse("fail", i18n.tr(err))
         h, kind, target, lines, since, _ = t
+        if h.get("gcp"):
+            return self._sse("fail", i18n.tr("Google Cloud のログは追いかけられません（「更新」で読み直してください）"))
         sem = host_sem(h["id"])
         if not sem.acquire(blocking=False):
             return self._sse("fail", i18n.tr(f"この VM への同時接続が上限（{SESSIONS_PER_HOST}）です。ほかのタブの追いかけを止めてください"))
@@ -441,15 +472,23 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._json(400, {"error": "JSON のオブジェクトで送ってください"})
         hid, kind, target = (str(body.get(k) or "") for k in ("host", "kind", "target"))
-        hosts = load_hosts()
-        data = inv.load_inventory(hid) if hid in hosts else None
-        if data is None or (kind, target) not in inv.systems_for(hid, data)[1]:
-            return self._json(400, {"error": f"一覧にない対象: host={hid!r} kind={kind!r} target={target!r}"})
-        item = next((it for g in inv.systems_for(hid, data)[0] for it in g["items"]
-                     if it["kind"] == kind and it["target"] == target), {})
+        if hid.startswith("gcp:"):
+            err = self._gcp_check(hid, kind, target)
+            if err:
+                return self._json(400, {"error": err})
+            item = {"label": target, "image": (gcp.resource(hid[4:], kind, target) or {}).get("image") or ""}
+            where = f"Google Cloud {hid[4:]}"
+        else:
+            hosts = load_hosts()
+            data = inv.load_inventory(hid) if hid in hosts else None
+            if data is None or (kind, target) not in inv.systems_for(hid, data)[1]:
+                return self._json(400, {"error": f"一覧にない対象: host={hid!r} kind={kind!r} target={target!r}"})
+            item = next((it for g in inv.systems_for(hid, data)[0] for it in g["items"]
+                         if it["kind"] == kind and it["target"] == target), {})
+            where = hosts[hid]["host"]
         ctx = {k: str(v)[:200] for k, v in (body.get("context") or {}).items() if k in ("range", "filter", "note")} \
             if isinstance(body.get("context"), dict) else {}
-        body["context"] = dict(ctx, vm=hosts[hid]["host"], system=item.get("label") or target, kind=kind, image=item.get("image") or "")
+        body["context"] = dict(ctx, vm=where, system=item.get("label") or target, kind=kind, image=item.get("image") or "")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -510,6 +549,7 @@ class Handler(BaseHTTPRequestHandler):
             "objects": lambda: gcp.objects(q.get("bucket", ""), q.get("prefix", "")),
             "backups": lambda: {"backups": gcp.sql_backups(proj, q.get("name", ""))},
             "audit": lambda: {"entries": gcp.audit_tail()},
+            "metrics": lambda: gcp.gce_metrics(proj, q.get("name", ""), max(1, min(30, int(q.get("days", "7") or 7)))),
         }
         if sub not in handlers:
             return self._json(404, {"error": "not found"})

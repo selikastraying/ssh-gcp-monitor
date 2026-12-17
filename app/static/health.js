@@ -1,7 +1,7 @@
 // 健康診断の画面。
 import { T } from "./i18n.js";
 import { $, api, dur, el, fmtTime, gb, helpBox, num, poller, tag } from "./util.js";
-import { goContainer, hostIp } from "./state.js";
+import { gcpHash, go, goContainer, hostIp } from "./state.js";
 
 export const SEV = { high: T("要対応"), mid: T("要確認"), low: T("参考") };
 const CAT = { compromise: T("侵入の跡"), oom: T("メモリ不足"), auth: T("ログイン失敗"), app: T("アプリ"), probe: T("探査"), notfound: "404" };
@@ -88,8 +88,14 @@ function renderTop() {
 
 export function findingEl(f, { compact = false } = {}) {
   const d = el("div", { className: `fd ${f.sev}${f.ack ? " acked" : ""}` });
-  const where = el("span", { className: "fd-where" }, `${hostIp(f.host)} / `);
-  if (f.target && !["-", "/"].includes(f.target) && !f.target.includes(".")) {
+  const where = el("span", { className: "fd-where" }, `${f.host_label || hostIp(f.host)} / `);
+  if (String(f.host).startsWith("gcp:")) {   // Google Cloud の資源: 対象の画面（ログ・詳細）を開く
+    if (f.kind && f.kind !== "-") {
+      const a = el("a", { textContent: f.target, title: T("この資源を開く") });
+      a.addEventListener("click", () => go(gcpHash(f.host.slice(4), f.kind, f.target)));
+      where.append(a);
+    } else where.append(T("プロジェクト全体"));
+  } else if (f.target && !["-", "/"].includes(f.target) && !f.target.includes(".")) {
     const a = el("a", { textContent: f.target, title: T("このコンテナのログを開く") });
     a.addEventListener("click", () => goContainer(f.host, f.target));
     where.append(a);
@@ -147,13 +153,14 @@ export function domainTable(rows) {
   return t;
 }
 
-function hostCard(hid, s, h, fs) {
+function hostCard(hid, s, h, fs, g) {
   const head = el("h4", {}, s.ip);
   for (const sev of ["high", "mid"]) {
     const n = fs.filter((f) => f.sev === sev).length;
     if (n) head.append(el("span", { className: `sev sev-${sev}`, textContent: `${SEV[sev]} ${n}` }));
   }
   const card = el("div", { className: "card" }, head);
+  if (String(hid).startsWith("gcp:")) return gcpCard(card, g || {});
   if (!h || h.error) { card.append(el("div", { className: "ng", textContent: (h && h.error) || s.error || T("結果なし") })); return card; }
   const kv = el("div", { className: "kv" });
   const dp = h.disk && h.disk.size ? Math.round(h.disk.used * 100 / h.disk.size) : null;
@@ -165,6 +172,20 @@ function hostCard(hid, s, h, fs) {
   line(T("負荷"), T("{0}（{1} CPU）", (h.load || []).join(" / "), h.cpus));
   line(T("コンテナ"), T("稼働 {0} / 全 {1}", (h.containers || []).filter((c) => c.status === "running").length, (h.containers || []).length));
   line(T("連続稼働"), dur(h.uptime_s));
+  card.append(kv);
+  return card;
+}
+
+// Google Cloud の 1 プロジェクトのカード: 資源の数・読めない API・直近 24 時間のエラー行
+const GK = { gce: "Compute Engine", run: "Cloud Run", sql: "Cloud SQL", gcs: "Cloud Storage" };
+function gcpCard(card, g) {
+  if (g.error) { card.append(el("div", { className: "ng", textContent: g.error })); return card; }
+  const kv = el("div", { className: "kv" });
+  const line = (label, val, cls) => kv.append(`${label} `, el("b", { className: cls || "", textContent: val }), el("br"));
+  for (const [k, title] of Object.entries(GK)) if ((g.count || {})[k]) line(title, String(g.count[k]));
+  if (!Object.keys(g.count || {}).length) line(T("資源"), T("なし"));
+  line(T("エラー行（24 時間）"), num(g.err_lines || 0), g.err_lines ? "warn" : "");
+  if ((g.unreadable || []).length) line(T("読めない API"), String(g.unreadable.length), "warn");
   card.append(kv);
   return card;
 }
@@ -181,7 +202,7 @@ function render() {
   }
   const open = r.findings.filter((f) => !f.ack), acked = r.findings.filter((f) => f.ack);
   box.append(el("div", { className: "cards" }, ...Object.entries(r.summary).map(([hid, s]) =>
-    hostCard(hid, s, r.hosts[hid], open.filter((f) => f.host === hid)))));
+    hostCard(hid, s, r.hosts[hid], open.filter((f) => f.host === hid), (r.gcp || {})[hid.slice(4)]))));
   for (const sev of ["high", "mid"]) {
     const fs = open.filter((f) => f.sev === sev);
     box.append(el("h3", { className: "sec", textContent: T("{0}（{1}）", SEV[sev], fs.length) }));
@@ -195,7 +216,7 @@ function render() {
     box.append(el("h3", { className: "sec", textContent: T("前回からなくなったもの（{0}）", r.resolved.length) }));
     for (const f of r.resolved) box.append(el("div", { className: "fd" }, el("div", { className: "fd-h" },
       el("span", { className: "sev sev-low", textContent: T("解消?") }), el("span", { className: "fd-t", textContent: f.title }),
-      el("span", { className: "fd-where", textContent: `${hostIp(f.host)} / ${f.target}` }))));
+      el("span", { className: "fd-where", textContent: `${f.host_label || hostIp(f.host)} / ${f.target}` }))));
   }
   const low = open.filter((f) => f.sev === "low");
   box.append(el("details", {}, el("summary", { className: "sec", textContent: T("参考（{0}）：エラーの多いコンテナ・直接公開しているポート・不要なイメージなど", low.length) }),

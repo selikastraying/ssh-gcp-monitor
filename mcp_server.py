@@ -189,6 +189,15 @@ def t_health_report(vm=None, include_acked=False):
         if x.get("swap_procs"):
             out.append(T("    swap を多く使うプロセス: ") + "、".join(
                 T("{0}（{1}）{2} GB", p.get('container') or p.get('proc'), p.get('proc'), format((p.get('swap') or 0) / 1e9, ".1f")) for p in x["swap_procs"][:5]))
+    if run.get("gcp") and not only:
+        out.append(T("■ Google Cloud"))
+        for pid, g in run["gcp"].items():
+            if g.get("error"):
+                out.append(T("  {0}: 取得失敗 {1}", pid, g['error']))
+                continue
+            cnt = "、".join(f"{k} {v}" for k, v in (g.get("count") or {}).items()) or T("資源なし")
+            out.append(T("  {0}（{1}）: {2}、エラー行（24 時間）{3}、読めない API {4}", g.get('name') or pid, pid, cnt,
+                         g.get('err_lines', 0), len(g.get('unreadable') or [])))
     fs = [f for f in run["findings"] if (not only or f["host"] == only) and (include_acked or not f.get("ack"))]
     acked = sum(1 for f in run["findings"] if f.get("ack") and (not only or f["host"] == only))
     out.append(T("■ 指摘 {0} 件", len(fs)) + (T("（既知として隠した {0} 件は include_acked=true で表示）", acked) if acked and not include_acked else ""))

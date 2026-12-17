@@ -377,7 +377,8 @@ def cmd_gcp(a):
         print(T("Google Cloud の ADC をビューアに渡すのをやめました（gcloud 側のログインはそのままです）"))
         return
     g = gcloud()
-    scopes = GCP_SCOPES + (".read-only" if a.readonly else "")
+    # gcloud の ADC は cloud-platform が必須（read-only だけでは断られる）。--readonly はビューア側で起動・停止を拒否する
+    scopes = GCP_SCOPES
     cmd = [g, "auth", "application-default", "login", f"--scopes={scopes}"]
     if headless():
         if not sys.stdin.isatty():
@@ -444,7 +445,7 @@ def main():
     sub.add_parser("sync")
     s = sub.add_parser("gcp")
     s.add_argument("action", choices=["login", "off", "status"])
-    s.add_argument("--readonly", action="store_true", help=T("読み取り専用の権限（cloud-platform.read-only）でログインする"))
+    s.add_argument("--readonly", action="store_true", help=T("ビューアからの起動・停止を無効にする（読み取りだけ）"))
     a = ap.parse_args()
     if a.cmd in ("setup", "add", "remove", "sync", "gcp"):
         reexec_with_docker_group()

@@ -30,7 +30,7 @@ The AI follows [AGENTS.md](AGENTS.md): it checks prerequisites, starts the viewe
 | 📈 Resource trends | Periodic measurement of CPU, memory, swap and disk per VM and container (every 60 minutes by default). Forecast of when the disk fills up |
 | 📊 Usage | Estimates "in use / occasional / no sign of use / can't tell / stopped" per compose project from logs (app and traefik access logs). Daily charts (click a bar to see that day's logs), 5xx and response times, and IPs probing several VMs |
 | 🔔 Notifications | Sends new health check findings to Slack, Discord, ntfy or any webhook (optional) |
-| ☁️ Google Cloud | After signing in to Google: Compute Engine VMs, Cloud Run, Cloud SQL and Cloud Storage of the projects you can see, with logs and overexposure findings. Start and stop VMs and Cloud SQL (confirmed by typing the name, and recorded) |
+| ☁️ Google Cloud | The tab shows the connection status (account, permissions, number of visible projects). After signing in to Google, the projects you can see are listed on the left at the same level as the VMs; opening one shows its Compute Engine VMs, Cloud Run, Cloud SQL and Cloud Storage by kind. Clicking a resource shows its details, logs (contents for buckets) and overexposure findings. Start and stop VMs and Cloud SQL (confirmed by typing the name, and recorded) |
 | Use from AI | The MCP server (`mcp_server.py`) lets Claude and others read logs, health checks, resources, usage and Google Cloud |
 | 💬 Ask AI (optional) | A panel to the right of the logs for asking about the logs shown and selected lines ("Explain this log", "What caused the errors?"). Connect your own API key (Anthropic), or an OpenAI-compatible API or local LLM (Ollama etc.). Disabled by default |
 | Display | Dark mode (default) / light. Languages: 日本語, 繁體中文 and English (switch at the top right; `LV_LANG` for the CLI and MCP) |
@@ -152,7 +152,7 @@ python3 hostctl.py gcp login
 
 After you sign in to Google in the browser, gcloud's Application Default Credentials (ADC) are passed read-only to the viewer.
 If gcloud is missing, install it with `./bootstrap.sh --install --gcloud`. On a machine without a browser (e.g. over SSH), open the URL shown in a browser on your machine and paste the code shown (run it in your own terminal).
-If you will not use start/stop, add `--readonly` (signs in with only `cloud-platform.read-only` and disables actions). To stop, run `python3 hostctl.py gcp off`.
+If you will not use start/stop, add `--readonly` (the viewer refuses start/stop. gcloud's ADC requires the `cloud-platform` scope, so the token's own permissions do not change; use option 2 for a read-only token). To stop, run `python3 hostctl.py gcp off`.
 
 **Option 2: sign in from the page**
 
@@ -160,7 +160,17 @@ In the Google Cloud console, under "APIs & Services → Credentials", create an 
 put it in `LV_GCP_CLIENT_ID` and `LV_GCP_CLIENT_SECRET` in `.env`, and run `docker compose up -d`. Sign in with PKCE from "Sign in with Google" on the page;
 the token is saved in `data/gcp/token.json` (only on this machine, mode 600).
 
-APIs used: Cloud Resource Manager, Compute Engine, Cloud Run Admin, Cloud SQL Admin, Cloud Storage, Cloud Logging. APIs disabled in a project show "Disabled" in that column.
+APIs used: Cloud Resource Manager, Compute Engine, Cloud Run Admin, Cloud SQL Admin, Cloud Storage, Cloud Logging. APIs that are disabled in a project, or that you have no permission for, show "API is disabled" or "Cannot read (no permission)" under that kind in the list on the left.
+Logs are read with the target project as the quota project (gcloud's shared quota quickly runs into quota exceeded). Without `serviceusage.services.use` on that project, they are read without it.
+VMs and projects in the list on the left start collapsed. The ones you open are remembered per browser.
+
+**Resource pages and health checks (read only)**
+
+- Clicking a resource opens it in the same page as a VM's container. Compute Engine, Cloud Run and Cloud SQL have "Logs" (Cloud Logging: period, filter, ERROR/WARN only, Ask AI) and "Details"; Compute Engine also has "Resources" (CPU, memory and disk from Cloud Monitoring, last 7 days). Buckets only have "Details" (contents). There is no follow mode.
+- The health check also checks the visible projects (up to 30) in the same run as the VMs (daily and "Run now"): resource settings (overexposure, no backups), Cloud Run and Cloud SQL states, error-like logs from the last 24 hours (newest 2000 per resource, counted as the same "patterns" as on VMs to detect intrusion signs, out-of-memory, login failures and new kinds of errors), and Compute Engine memory and disk usage. "New", "Known" and notifications work as for VMs.
+- Compute Engine OS logs (syslog), memory and disk reach Cloud Logging and Cloud Monitoring only when the **Ops Agent** is installed on the VM. Without it, only CPU and the serial output are available. Logs of Docker containers inside the VM are not sent by the Ops Agent by default (register the VM over SSH to see container logs).
+- Disk usage is judged on the fullest device, excluding loop devices such as snaps.
+- Checking one project takes tens of seconds depending on the number of resources, and uses Cloud Logging and Cloud Monitoring read quota.
 
 ## Asking an AI (optional)
 

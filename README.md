@@ -30,7 +30,7 @@ AI は [AGENTS.md](AGENTS.md) の手順で、前提の確認、起動、VM の�
 | 📈 資源の推移 | VM とコンテナの CPU・メモリ・swap・ディスクを定期計測（既定 60 分ごと）。ディスクが満杯になるまでの見込み |
 | 📊 利用状況 | ログ（アプリと traefik のアクセスログ）から、compose ごとに「利用あり / たまに / 跡なし / 判定できない / 停止中」を推定。日別グラフ（棒をクリックするとその日のログへ）、5xx・応答時間、複数の VM を探っている IP |
 | 🔔 通知 | 健康診断で新しい指摘が出たら Slack・Discord・ntfy・任意の Webhook に送る（任意） |
-| ☁️ Google Cloud | Google にログインすると、見えるプロジェクトの Compute Engine VM・Cloud Run・Cloud SQL・Cloud Storage の一覧とログ、公開しすぎの指摘。VM と Cloud SQL の起動・停止（名前の入力で確認し、記録を残す） |
+| ☁️ Google Cloud | タブには接続の状況（アカウント・権限・見えるプロジェクトの数）。Google にログインすると、見えるプロジェクトが左の一覧に VM と同じ階層で並び、開くと Compute Engine VM・Cloud Run・Cloud SQL・Cloud Storage を種類ごとに表示。資源を押すと詳細・ログ（バケットは中身）・公開しすぎの指摘。VM と Cloud SQL の起動・停止（名前の入力で確認し、記録を残す） |
 | AI から使う | MCP サーバー（`mcp_server.py`）で、Claude などがログ・健康診断・資源・利用状況・Google Cloud を読める |
 | 💬 AI に質問（任意） | ログ画面の右の欄で、表示中のログと選んだ行について質問する（「このログを説明」「エラーの原因は？」）。自分の API キー（Anthropic）か、OpenAI 互換の API・手元の LLM（Ollama など）をつなぐ。既定は無効 |
 | 表示 | ダークモード（既定）／ライト。表示言語は日本語・繁體中文・English（画面の右上で切り替え。CLI・MCP は `LV_LANG`） |
@@ -152,7 +152,7 @@ python3 hostctl.py gcp login
 
 ブラウザで Google にログインすると、gcloud の Application Default Credentials（ADC）がビューアに読み取り専用で渡されます。
 gcloud が無ければ `./bootstrap.sh --install --gcloud` で入れられます。ブラウザの無い機械（SSH 先など）では、表示される URL を手元のブラウザで開き、表示されたコードを貼り付けます（自分のターミナルで実行してください）。
-起動・停止を使わないなら `--readonly` を付けます（`cloud-platform.read-only` の権限だけでログインし、操作を無効にします）。やめるときは `python3 hostctl.py gcp off`。
+起動・停止を使わないなら `--readonly` を付けます（ビューアが起動・停止を拒否します。gcloud の ADC は `cloud-platform` の権限が必須なので、トークン自体の権限は変わりません。トークンも読み取り専用にしたいときは方法 2 を使います）。やめるときは `python3 hostctl.py gcp off`。
 
 **方法 2: 画面からログイン**
 
@@ -160,7 +160,17 @@ Google Cloud コンソールの「API とサービス → 認証情報」で OAu
 `.env` の `LV_GCP_CLIENT_ID` と `LV_GCP_CLIENT_SECRET` に書いて `docker compose up -d` します。画面の「Google でログイン」から PKCE でログインし、
 トークンは `data/gcp/token.json`（この機械の中だけ・権限 600）に保存されます。
 
-使う API: Cloud Resource Manager・Compute Engine・Cloud Run Admin・Cloud SQL Admin・Cloud Storage・Cloud Logging。プロジェクトで無効になっている API は、その欄に「無効」と出ます。
+使う API: Cloud Resource Manager・Compute Engine・Cloud Run Admin・Cloud SQL Admin・Cloud Storage・Cloud Logging。プロジェクトで無効になっている API や権限の無い API は、左の一覧のその分類に「API が無効です」「読めません（権限なし）」と出ます。
+ログは対象のプロジェクトを quota project にして読みます（gcloud の共有の割り当てでは、すぐ quota exceeded になるため）。そのプロジェクトで `serviceusage.services.use` の権限が無ければ、付けずに読みます。
+左の一覧の VM とプロジェクトは既定で閉じています。開いたものはブラウザごとに覚えます。
+
+**資源の画面と健康診断（読み取りだけ）**
+
+- 資源を押すと、VM のコンテナと同じ画面で開きます。Compute Engine・Cloud Run・Cloud SQL は「ログ」（Cloud Logging。期間・絞り込み・ERROR/WARN のみ・AI に質問）と「詳細」、Compute Engine は「資源」（Cloud Monitoring の CPU・メモリ・ディスク、過去 7 日）も。バケットは「詳細」（中身）だけです。追いかける表示はありません。
+- 健康診断は、VM と同じ実行（毎日・「今すぐ実行」）で、見えるプロジェクト（最大 30）も調べます。資源の設定の指摘（公開しすぎ・バックアップなし）、Cloud Run・Cloud SQL の状態、直近 24 時間のエラーらしいログ（資源ごとに新しい側 2000 件まで。VM と同じ「型」で数え、侵入の跡・メモリ不足・ログイン失敗・新しい種類のエラーを判定）、Compute Engine のメモリ・ディスク使用率。「新規」「既知」と通知も VM と同じです。
+- Compute Engine の OS のログ（syslog）・メモリ・ディスクは、VM に **Ops Agent** が入っているときだけ Cloud Logging・Cloud Monitoring に届きます。入っていない VM では、CPU とシリアル出力だけです。VM の中の Docker コンテナのログは、Ops Agent の既定では届きません（コンテナのログまで見たいときは、その VM を SSH で登録します）。
+- ディスク使用率は snap などの loop デバイスを除いた、最も使っているデバイスで判定します。
+- 1 プロジェクトの診断は、資源の数によって数十秒かかり、Cloud Logging・Cloud Monitoring の読み取りの割り当てを使います。
 
 ## AI に質問する（任意）
 
