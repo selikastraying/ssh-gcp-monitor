@@ -3,11 +3,11 @@ VM 上で `python3 - <開始日 YYYY-MM-DD> [コンテナ名 ...]` として実�
 各コンテナの docker logs を開始日（ビューアのタイムゾーン）から読み、アクセスらしい行を日ごとに数えて JSON で返す。
 ログの中身そのものは返さない（パスは数字や ID を伏せた型だけ、上位のみ）。Python 3.8 で動くこと。
 
-日ごとの値: [ログ行数, 操作, ページ・静的, エラー・探査, 内部, 外部 IP の数]
+日ごとの値: [ログ行数, 操作, ページ・静的, 400 以上・探査, 内部, 外部 IP の数]
   traefik のドメイン別だけ、続けて [5xx の数, 1 秒以上かかった数, 操作とページの応答時間の合計 ms]
   操作        : 400 未満で、ページ・静的・内部・探査のどれでもない要求（API など。実際の利用に近い）
   ページ・静的 : / や .js .css 画像など（人の閲覧とボットの両方を含む）
-  エラー・探査 : 400 以上、または .env / wp- / .php などの探査パス
+  400 以上・探査 : 400 以上、または .env / wp- / .php などの探査パス（/mcp・/sse は 2xx なら操作）
   内部        : /health /metrics、127.0.0.1 からの要求、OPTIONS / HEAD（数えない）
 """
 import json
@@ -36,10 +36,11 @@ REQ = [
     # http-proxy-middleware（前端から API への中継。状態コードなし）
     re.compile(r'\[HPM\] ' + M + r' (?P<p>\S+) ~>'),
 ]
+MCP_PATH = re.compile(r"^/(mcp|sse)/?$", re.I)
 PROBE = re.compile(
     r"\.(env|git|aws|ssh|svn|ds_store|htaccess|htpasswd)\b|wp-|wordpress|\.php\b|phpmyadmin|/cgi-bin|/boaform|/hnap|"
     r"/actuator|/solr|xmlrpc|/vendor/|/server-status|/owa/|/autodiscover|/_ignition|/telescope|/manager/html|"
-    r"/\.vscode|/sftp|/config\.(json|ya?ml|js)$|^/(mcp|sse)/?$|/geoserver|/remote/login|/global-protect|/sslvpn|"
+    r"/\.vscode|/sftp|/config\.(json|ya?ml|js)$|/geoserver|/remote/login|/global-protect|/sslvpn|"
     r"/dana-na|/druid|/jenkins|/nacos|/backup|\.(sql|bak|zip|tar|gz|rar|7z|old)$|/administrator|"
     r"\.(asp|aspx|jsp|cgi|do|action)$|/shell|/eval|/setup\.cgi|/goform|/systembc|/developmentserver|/ecp/|/containers/json|"
     r"/v\d/\.env|/debug/|/\.well-known/(?!acme)|/api/v1/pods|/version$|/info\.php|/console/?$|"
@@ -92,6 +93,8 @@ def classify_parts(method, p, s, routed=False, internal=False):
         return "internal", norm_path(path)
     if PROBE.search(path) or (s is not None and s >= 400):
         return "miss", norm_path(path)
+    if MCP_PATH.search(path):   # MCP の正規の利用（2xx）。存在しないときの 404 は上の 400 以上で探査になる
+        return "app", method + " " + norm_path(path)
     if STATIC.search(path):
         return "page", norm_path(path)
     if FILE_EXT.search(path):

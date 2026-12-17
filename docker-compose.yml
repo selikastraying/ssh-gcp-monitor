@@ -17,6 +17,8 @@ services:
       LV_GCP_CLIENT_ID: "${LV_GCP_CLIENT_ID:-}"
       LV_GCP_CLIENT_SECRET: "${LV_GCP_CLIENT_SECRET:-}"
       LV_GCP_READONLY: "${LV_GCP_READONLY:-}"
+      # 通知と、言語の指定が無い要求の言語（ja / zh-TW / en）。画面の言語はブラウザごとに選ぶ
+      LV_LANG: "${LV_LANG:-ja}"
       # AI への質問（任意。既定 none）。キーは .env にだけ書く（README の「AI に質問する」）
       LV_AI: "${LV_AI:-none}"
       LV_AI_MODEL: "${LV_AI_MODEL:-}"

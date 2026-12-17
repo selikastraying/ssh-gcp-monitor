@@ -9,7 +9,7 @@
 <body>
 <aside id="side">
   <div class="side-head">
-    <h1>VM ログビューア <span class="ro">読み取り専用</span><button id="theme-btn" class="theme-btn" title="ライト / ダークを切り替えます"></button></h1>
+    <h1>VM ログビューア <span class="ro">読み取り専用</span><button id="theme-btn" class="theme-btn" title="ライト / ダークを切り替えます"></button><select id="lang-sel" class="lang-sel" aria-label="Language"></select></h1>
     <nav id="nav">
       <a href="#overview" data-view="overview">🏠 概要</a>
       <a href="#health" data-view="health">🩺 健康診断<span id="health-badge"></span></a>
@@ -19,10 +19,6 @@
     <div class="row">
       <input id="q" type="search" placeholder="システムを検索（Ctrl+K で移動）">
       <button id="rediscover" title="登録済みの VM に読み取り専用の調査を実行して一覧を更新します">再調査</button>
-    </div>
-    <div class="legend">
-      <span class="badge b-app">APP</span><span class="badge b-db">DB</span><span class="badge b-proxy">PROXY</span><span class="badge b-host">SVC</span><span class="badge b-file">FILE</span>
-      <span class="rc">↻ 再起動回数</span>
     </div>
   </div>
   <div id="tree"></div>
@@ -34,7 +30,7 @@
   <section id="view-gcp" class="view"><article id="gcp" class="doc"></article></section>
   <section id="view-target" class="view">
     <div id="head">
-      <div id="title"></div>
+      <div id="title" data-empty="左からシステムを選んでください"></div>
       <nav id="tabs">
         <a data-tab="log">ログ</a>
         <a data-tab="access">アクセス</a>

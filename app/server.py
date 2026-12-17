@@ -13,6 +13,7 @@ import re
 import subprocess
 import threading
 import time
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -21,6 +22,7 @@ import ai
 import gcp
 import health
 import inventory as inv
+import i18n
 import metrics
 import notify
 from common import APP_DIR, ROOT, TZ_MIN, load_hosts, log, read_json, ssh_argv
@@ -34,11 +36,13 @@ HEALTH_HOUR = os.environ.get("LV_HEALTH_HOUR", "9").strip()
 SESSIONS_PER_HOST = 6          # sshd の MaxSessions（既定 10）より少なくする
 HEARTBEAT = 5                  # ブラウザが閉じたことをこの秒数以内に検知する
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r")
-STATIC_RE = re.compile(r"^[a-z0-9_-]+\.(js|css)$")
+STATIC_RE = re.compile(r"^([a-z0-9_-]+\.(js|css)|i18n/(en|zh-TW)\.json)$")
+# 応答を訳すとき触らないキー（ログの本文・ログから作った型・外部の API の文）
+RAW_KEYS = frozenset({"lines", "stderr", "top", "sample", "samples", "message"})
 SAFE_RE = re.compile(r"[^A-Za-z0-9_.@-]+")
 NAME_RE = re.compile(r"^[\w.\-]{1,128}$")
 GCP_ID_RE = re.compile(r"^[a-z][a-z0-9:.\-]{1,62}$")
-CTYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8"}
+CTYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "json": "application/json; charset=utf-8"}
 
 _sems, _sems_lock = {}, threading.Lock()
 
@@ -107,7 +111,7 @@ def overview():
         rows.append({"id": hid, "ip": h["host"], "error": hd.get("error"),
                      "high": sum(f["sev"] == "high" for f in fs), "mid": sum(f["sev"] == "mid" for f in fs),
                      "new": sum(bool(f.get("new")) and f["sev"] != "low" for f in fs),
-                     "top": list(dict.fromkeys(f"{f['target']}: {f['title']}" if f["target"] not in ("-", "/") else f["title"]
+                     "top": list(dict.fromkeys(f"{f['target']}: {i18n.tr(f['title'])}" if f["target"] not in ("-", "/") else i18n.tr(f["title"])
                                        for f in fs if f["sev"] == "high"))[:3],
                      "disk": hd.get("disk"), "mem": hd.get("mem"), "cpus": hd.get("cpus"), "load": hd.get("load"),
                      "running": sum(c["status"] == "running" for c in cs), "containers": len(cs),
@@ -135,7 +139,18 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _lang(self):
+        """この要求の表示言語（画面の i18n.js が Cookie lv_lang に入れる）。"""
+        c = SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            pass
+        i18n.use(c["lv_lang"].value if "lv_lang" in c else None)
+
     def _json(self, code, obj):
+        if not self.path.startswith("/api/doc"):
+            obj = i18n.localize(obj, skip=RAW_KEYS)
         body = json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -197,6 +212,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._guard():
             return
+        self._lang()
         u = urlparse(self.path)
         qs = parse_qs(u.query)
         p = u.path
@@ -206,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.startswith("/static/"):
                 name = p[len("/static/"):]
                 if STATIC_RE.match(name) and os.path.isfile(os.path.join(STATIC_DIR, name)):
-                    return self._static(name, CTYPES[name.rsplit(".", 1)[1]])
+                    return self._static(name, CTYPES[name.rsplit(".", 1)[-1]])
                 return self._json(404, {"error": "not found"})
             if p.startswith("/api/gcp/"):
                 return self.gcp_get(p[len("/api/gcp/"):], qs)
@@ -235,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._guard():
             return
+        self._lang()
         u = urlparse(self.path)
         qs = parse_qs(u.query)
         p = u.path
@@ -295,11 +312,11 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         t, err = self._target(qs)
         if err:
-            return self._sse("fail", err)
+            return self._sse("fail", i18n.tr(err))
         h, kind, target, lines, since, _ = t
         sem = host_sem(h["id"])
         if not sem.acquire(blocking=False):
-            return self._sse("fail", f"この VM への同時接続が上限（{SESSIONS_PER_HOST}）です。ほかのタブの追いかけを止めてください")
+            return self._sse("fail", i18n.tr(f"この VM への同時接続が上限（{SESSIONS_PER_HOST}）です。ほかのタブの追いかけを止めてください"))
         p = subprocess.Popen(ssh_argv(h) + [inv.remote_cmd(kind, target, lines, True, since)],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         q = queue.Queue()
@@ -314,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
             done = False
             while not done:
                 if time.time() > deadline:
-                    self._sse("end", f"{inv.FOLLOW_SECONDS // 60} 分たったので自動停止しました")
+                    self._sse("end", i18n.tr(f"{inv.FOLLOW_SECONDS // 60} 分たったので自動停止しました"))
                     break
                 try:
                     batch = [q.get(timeout=HEARTBEAT)]
@@ -333,7 +350,7 @@ class Handler(BaseHTTPRequestHandler):
                 if batch:
                     self._sse(None, batch)
             else:
-                self._sse("end", f"リモート側で終了しました（rc={p.poll()}）")
+                self._sse("end", i18n.tr(f"リモート側で終了しました（rc={p.poll()}）"))
         except (BrokenPipeError, ConnectionResetError):
             pass
         finally:
@@ -410,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_notify_test(self):
         try:
-            code = notify.send("VM ログビューア: 通知のテスト", ["この通知が届けば、健康診断の新しい指摘が届きます。"])
+            code = notify.send(i18n.T("VM ログビューア: 通知のテスト"), [i18n.T("この通知が届けば、健康診断の新しい指摘が届きます。")])
         except Exception as e:  # noqa: BLE001
             return self._json(400, {"error": f"{type(e).__name__}: {e}"})
         self._json(200, {"ok": True, "status": code})
@@ -442,9 +459,9 @@ class Handler(BaseHTTPRequestHandler):
         gen = ai.stream(body)
         try:
             for kind_, value in gen:
-                self._sse(kind_, value)
+                self._sse(kind_, value if kind_ == "text" else i18n.localize(value, skip=RAW_KEYS | {"preview"}))
         except ai.AiError as e:
-            self._sse("fail", str(e))
+            self._sse("fail", i18n.tr(str(e)))
         except (BrokenPipeError, ConnectionResetError):
             pass   # 画面で「停止」された
         except Exception as e:  # noqa: BLE001  通信の途中の切断・時間切れなど

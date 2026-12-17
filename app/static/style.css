@@ -15,7 +15,6 @@ input[type=search], select, textarea { border:1px solid var(--line); border-radi
 button { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:6px; padding:5px 10px; font:inherit; cursor:pointer; }
 button:hover:not(:disabled) { background:var(--sel); }
 button:disabled { opacity:.5; cursor:default; }
-.legend { margin-top:8px; display:flex; flex-wrap:wrap; gap:4px; align-items:center; color:var(--muted); font-size:11px; }
 #tree { padding:6px 0 20px; }
 details.host > summary { cursor:pointer; padding:6px 12px; font-weight:600; list-style:none; display:flex; gap:8px; align-items:baseline; }
 details.host > summary::before { content:"▸"; color:var(--muted); }
@@ -120,6 +119,8 @@ details.hc-host > summary { cursor:pointer; font-weight:600; padding:4px 0; }
 .cat-compromise { background:#d93025; color:#fff; } .cat-auth { background:#fce8e6; color:#c5221f; } .cat-app { background:#fef7e0; color:#b06000; }
 .cat-oom { background:#fce8e6; color:#c5221f; }
 .help { font-size:12px; color:var(--muted); margin-top:24px; border-top:1px solid var(--line); padding-top:10px; }
+.help > summary { cursor:pointer; font-weight:600; }
+.help ul { margin:6px 0 0; }
 .help li { margin:2px 0; }
 [hidden] { display:none !important; }
 
@@ -165,6 +166,7 @@ details.hc-host > summary { cursor:pointer; font-weight:600; padding:4px 0; }
 
 /* --- テーマ切り替え --- */
 .theme-btn { padding:3px 8px; font-size:12px; margin-left:auto; }
+.lang-sel { font-size:12px; padding:2px 4px; margin-left:4px; }
 .side-head h1 { display:flex; align-items:center; gap:4px; }
 dialog { background:var(--panel); color:var(--text); }
 
@@ -173,7 +175,7 @@ dialog { background:var(--panel); color:var(--text); }
 #nav a { display:flex; align-items:center; gap:6px; padding:5px 8px; border-radius:6px; color:var(--text); text-decoration:none; }
 #nav a:hover { background:var(--hover); } #nav a.on { background:var(--sel); font-weight:600; }
 a.item { color:inherit; text-decoration:none; }
-#title:empty::before { content:"左からシステムを選んでください"; color:var(--muted); font-weight:normal; }
+#title:empty::before { content:attr(data-empty); color:var(--muted); font-weight:normal; }
 #bar .controls + .controls { margin-top:6px; }
 #bar input[type=datetime-local] { border:1px solid var(--line); border-radius:6px; padding:3px 6px; font:inherit; background:var(--panel); color:var(--text); }
 #log .l.json { white-space:pre-wrap; }
@@ -260,6 +262,7 @@ button.danger { border-color:#d93025; color:#c5221f; } :root[data-theme="dark"] 
 .chat-head button { margin-left:auto; }
 .chat-note { font-size:11.5px; color:var(--muted); padding:6px 12px; border-bottom:1px solid var(--line); background:var(--panel2); }
 .chat-note.ext { color:#b06000; } :root[data-theme="dark"] .chat-note.ext { color:#fdd663; }
+.chat-note.off summary { cursor:pointer; margin-top:4px; }
 .chat-note.off ul { margin:4px 0 0; padding-left:18px; } .chat-note.off li { margin:2px 0; word-break:break-all; }
 .chat-log { flex:1; overflow:auto; padding:10px 12px; display:flex; flex-direction:column; gap:10px; min-height:0; }
 .chat-empty { color:var(--muted); font-size:12px; }
@@ -284,7 +287,7 @@ details.sent summary { cursor:pointer; }
   padding:6px 8px; border-radius:6px; white-space:pre-wrap; word-break:break-all; margin:4px 0 0; }
 /* 事実と推測 */
 .msg-body .conclusion { font-weight:600; }
-.msg-body .h-fact::before { content:"事実 "; } .msg-body .h-guess::before { content:"推測 "; }
+.msg-body .h-fact::before, .msg-body .h-guess::before { content:attr(data-tag) " "; }
 .msg-body .h-fact::before, .msg-body .h-guess::before { font-size:10px; font-weight:700; border-radius:4px; padding:0 5px; margin-right:4px; vertical-align:1px; }
 .msg-body .h-fact::before { background:#e6f4ea; color:#137333; } .msg-body .h-guess::before { background:#fef7e0; color:#b06000; }
 :root[data-theme="dark"] .msg-body .h-fact::before { background:#1e3a28; color:#81c995; }
@@ -310,3 +313,5 @@ button.cite.wait, button.cite.none { color:var(--muted); }
 :root[data-theme="dark"] .primary-btn { color:#0b0f13; }
 .primary-btn:hover:not(:disabled) { background:var(--accent); filter:brightness(1.1); }
 #log .l.pick { background:#1f3350; box-shadow:inset 3px 0 0 var(--accent); }
+
+.fd-hint { font-size:12px; color:var(--muted); margin:2px 0 6px; }

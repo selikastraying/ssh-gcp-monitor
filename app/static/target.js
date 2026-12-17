@@ -1,4 +1,5 @@
 // 1 つの対象（コンテナ・サービス・ログファイル）の画面: ログ・アクセス・資源・説明のタブ。
+import { LOCALE, T } from "./i18n.js";
 import { $, $$, api, bytes, el, fmtTime, helpBox, num } from "./util.js";
 import { A, barChart, legendEl, lineChart, tableEl } from "./charts.js";
 import { findItem, go, targetHash } from "./state.js";
@@ -32,7 +33,7 @@ export function show(parts, q) {
   const tab = kind !== "docker" && (tabIn === "access" || tabIn === "metrics") ? "log" : tabIn;
   const f = findItem(hid, kind, target);
   if (!f) {
-    $("#title").textContent = "この対象は一覧にありません（再調査で増えることがあります）";
+    $("#title").textContent = T("この対象は一覧にありません（再調査で増えることがあります）");
     return;
   }
   const key = `${hid}|${kind}|${target}`;
@@ -113,31 +114,31 @@ function start() {
 
 async function fetchLogs() {
   const my = ++token;
-  setStatus("読み込み中…");
+  setStatus(T("読み込み中…"));
   const j = await api("/api/logs?" + params());
   if (my !== token) return;
   if (!j.ok) { setStatus(j.error, "bad"); return; }
   allLines = j.lines;
   renderAll();
   scrollBottom();
-  let msg = `${j.lines.length} 行（${j.elapsed} 秒）・${new Date().toLocaleTimeString("ja-JP", { hour12: false })} 取得`;
-  if (j.rc !== 0) msg += `・rc=${j.rc} ${j.stderr || ""}`;
-  if (!j.lines.length) msg += "・この範囲にログはありません";
+  let msg = T("{0} 行（{1} 秒）・{2} 取得", j.lines.length, j.elapsed, new Date().toLocaleTimeString(LOCALE, { hour12: false }));
+  if (j.rc !== 0) msg += T("・rc={0} {1}", j.rc, j.stderr || "");
+  if (!j.lines.length) msg += T("・この範囲にログはありません");
   setStatus(msg, j.rc !== 0 ? "bad" : "");
 }
 
 function startFollow() {
   const my = ++token;
-  setStatus("接続中…");
+  setStatus(T("接続中…"));
   es = new EventSource("/api/follow?" + params());
   let first = true;
   es.onmessage = (e) => {
     if (my !== token) return;
     appendLines(JSON.parse(e.data), first);
     first = false;
-    setStatus(`追いかけ中・${allLines.length} 行・最終受信 ${new Date().toLocaleTimeString("ja-JP", { hour12: false })}`, "live");
+    setStatus(T("追いかけ中・{0} 行・最終受信 {1}", allLines.length, new Date().toLocaleTimeString(LOCALE, { hour12: false })), "live");
   };
-  es.addEventListener("open", () => { if (my === token) setStatus("追いかけ中（新しい行を待っています）", "live"); });
+  es.addEventListener("open", () => { if (my === token) setStatus(T("追いかけ中（新しい行を待っています）"), "live"); });
   const finish = (cls) => (e) => { if (my !== token) return; stopFollow(); $("#follow").checked = false; setStatus(JSON.parse(e.data), cls); };
   es.addEventListener("fail", finish("bad"));
   es.addEventListener("end", finish(""));
@@ -145,7 +146,7 @@ function startFollow() {
     if (my !== token || !es) return;
     stopFollow();
     $("#follow").checked = false;
-    setStatus("接続が切れました（サーバーが止まっている可能性があります）", "bad");
+    setStatus(T("接続が切れました（サーバーが止まっている可能性があります）"), "bad");
   };
 }
 
@@ -200,9 +201,9 @@ function renderPatterns(lines) {
   }
   const rows = [...m.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 300);
   const t = el("table", { className: "tbl pat" },
-    el("tr", {}, ...["件数", "型（数字・ID・IP を伏せたもの）", "最後の時刻"].map((x) => el("th", { textContent: x }))));
+    el("tr", {}, ...[T("件数"), T("型（数字・ID・IP を伏せたもの）"), T("最後の時刻")].map((x) => el("th", { textContent: x }))));
   for (const [tp, e] of rows) {
-    const tr = el("tr", { title: "クリックでこの型の行だけに絞り込みます" },
+    const tr = el("tr", { title: T("クリックでこの型の行だけに絞り込みます") },
       el("td", { className: "num", textContent: num(e.n) }),
       el("td", { className: ERR.test(tp) ? "e" : WARN.test(tp) ? "w" : "", textContent: tp }),
       el("td", { className: "ts", textContent: splitTs(e.last)[0] || "" }));
@@ -213,7 +214,7 @@ function renderPatterns(lines) {
     });
     t.append(tr);
   }
-  return el("div", { className: "patwrap" }, el("div", { className: "muted", textContent: `${num(lines.length)} 行 → ${num(m.size)} 種類` }), t);
+  return el("div", { className: "patwrap" }, el("div", { className: "muted", textContent: T("{0} 行 → {1} 種類", num(lines.length), num(m.size)) }), t);
 }
 
 function renderAll() {
@@ -224,7 +225,7 @@ function renderAll() {
   if ($("#patterns").checked) { log.append(renderPatterns(shown)); return; }
   const frag = document.createDocumentFragment();
   for (const line of shown) frag.append(lineEl(line));
-  if (!shown.length && allLines.length) frag.append(el("div", { className: "empty", textContent: "絞り込みに一致する行がありません" }));
+  if (!shown.length && allLines.length) frag.append(el("div", { className: "empty", textContent: T("絞り込みに一致する行がありません") }));
   log.append(frag);
   ctxSoon();
 }
@@ -271,11 +272,11 @@ function appendLines(arr, forceScroll) {
 function logContext() {
   if (!cur) return null;
   const r = $("#range");
-  const range = r.value === "custom" ? `${$("#since").value || "?"} 〜 ${$("#until").value || "現在"}`
-    : `${r.selectedOptions[0].textContent}（最大 ${$("#lines").value} 行）`;
-  const f = [$("#filter").value.trim() && `文字列「${$("#filter").value.trim()}」を含む行`, $("#onlyerr").checked && "ERROR/WARN の行だけ"].filter(Boolean);
+  const range = r.value === "custom" ? `${$("#since").value || "?"} 〜 ${$("#until").value || T("現在")}`
+    : T("{0}（最大 {1} 行）", r.selectedOptions[0].textContent, $("#lines").value);
+  const f = [$("#filter").value.trim() && T("文字列「{0}」を含む行", $("#filter").value.trim()), $("#onlyerr").checked && T("ERROR/WARN の行だけ")].filter(Boolean);
   return { hid: cur.hid, kind: cur.kind, target: cur.target, label: cur.item.label, vm: cur.host.host, lines: allLines.filter(matches),
-    selected: allLines.filter((l) => picked.has(l)).filter((l, i, a) => a.indexOf(l) === i), range, filter: f.join("・") };
+    selected: allLines.filter((l) => picked.has(l)).filter((l, i, a) => a.indexOf(l) === i), range, filter: f.join(T("・")) };
 }
 
 export function bindLogControls() {
@@ -324,15 +325,15 @@ function pickDay(tzMin) {
 
 export function qualityKpis(q) {
   if (!q || !q.req7) return null;
-  return [["5xx（7 日）", q.e5xx7 ? `${num(q.e5xx7)}（${q.rate5xx}%）` : "0"], ["平均応答（7 日）", q.avg_ms == null ? "-" : `${num(q.avg_ms)} ms`],
-    ["1 秒以上（7 日）", num(q.slow7)]];
+  return [[T("5xx（7 日）"), q.e5xx7 ? T("{0}（{1}%）", num(q.e5xx7), q.rate5xx) : "0"], [T("平均応答（7 日）"), q.avg_ms == null ? "-" : `${num(q.avg_ms)} ms`],
+    [T("1 秒以上（7 日）"), num(q.slow7)]];
 }
 
 async function loadAccess() {
   const box = $("#access");
   const key = `${cur.hid}|${cur.target}`;
   box.textContent = "";
-  box.append(el("div", { className: "none", textContent: "読み込み中…" }));
+  box.append(el("div", { className: "none", textContent: T("読み込み中…") }));
   const j = await api("/api/access?" + new URLSearchParams({ host: cur.hid, target: cur.target }));
   if (`${cur.hid}|${cur.target}` !== key) return;
   box.textContent = "";
@@ -340,55 +341,54 @@ async function loadAccess() {
   const rows = j.series, mode = j.req_seen ? "access" : "lines";
   const onPick = pickDay(j.tz_offset_min ?? 0);
   box.append(el("h2", { className: "vz-h", textContent: j.name }),
-    el("div", { className: "meta", textContent: `システム: ${j.title}${j.project && j.title !== j.project ? `（compose: ${j.project}）` : ""}` +
-      `・${(j.routes || []).join(", ") || "ドメインなし"}・集計: ${fmtTime(j.updated)}（${j.first_day} 以降のログ）` }));
+    el("div", { className: "meta", textContent: T("システム: {0}{1}", j.title, j.project && j.title !== j.project ? T("（compose: {0}）", j.project) : "") +
+      T("・{0}・集計: {1}（{2} 以降のログ）", (j.routes || []).join(", ") || T("ドメインなし"), fmtTime(j.updated), j.first_day) }));
   if (j.req_seen) {
     const last = [...rows].reverse().find((r) => r[A.APP] > 0);
-    box.append(kpis([["操作（30 日）", num(sum(rows, A.APP)), `操作のあった日 ${daysWith(rows, A.APP)} 日`],
-      ["操作（直近 14 日）", num(sum(rows, A.APP, 14)), `${daysWith(rows, A.APP, 14)} 日`],
-      ["ページ表示・静的（30 日）", num(sum(rows, A.PAGE))], ["エラー・探査（30 日）", num(sum(rows, A.MISS))],
-      ["最後の操作", last ? last[0] : "なし"]]));
+    box.append(kpis([[T("操作（30 日）"), num(sum(rows, A.APP)), T("操作のあった日 {0} 日", daysWith(rows, A.APP))],
+      [T("操作（直近 14 日）"), num(sum(rows, A.APP, 14)), T("{0} 日", daysWith(rows, A.APP, 14))],
+      [T("ページ表示・静的（30 日）"), num(sum(rows, A.PAGE))], [T("400 以上・探査（30 日）"), num(sum(rows, A.MISS))],
+      [T("最後の操作"), last ? last[0] : T("なし")]]));
   } else {
-    box.append(kpis([["ログ行数（30 日）", num(sum(rows, A.LINES))], ["ログのあった日", `${daysWith(rows, A.LINES)} 日`]]));
+    box.append(kpis([[T("ログ行数（30 日）"), num(sum(rows, A.LINES))], [T("ログのあった日"), T("{0} 日", daysWith(rows, A.LINES))]]));
   }
   const firstLog = rows.find((r) => r[A.LINES] > 0);
   if (firstLog && firstLog[0] > rows[0][0]) {
     box.append(el("p", { className: "muted", textContent:
-      `このコンテナのログは ${firstLog[0]} 以降しか残っていません（作り直しや再起動でログが消えるため）。それより前の日は 0 ではなく「不明」です。` }));
+      T("このコンテナのログは {0} 以降しか残っていません（作り直しや再起動でログが消えるため）。それより前の日は 0 ではなく「不明」です。", firstLog[0]) }));
   }
   box.append(el("div", { className: "vz-card" },
-    el("div", { className: "vz-title", textContent: mode === "access" ? "日別のアクセス（過去 30 日・ログから推定）" : "日別のログ行数（過去 30 日）" }),
+    el("div", { className: "vz-title", textContent: mode === "access" ? T("日別のアクセス（過去 30 日・ログから推定）") : T("日別のログ行数（過去 30 日）") }),
     legendEl(mode), barChart(rows, { mode, onPick }), tableEl(rows, mode)));
   for (const d of j.domains || []) {
     const first = d.series.find((r) => r[A.LINES] > 0);
     const qk = qualityKpis(d.quality);
     box.append(el("div", { className: "vz-card" },
-      el("div", { className: "vz-title", textContent: `ドメイン ${d.host}（traefik のアクセスログ・${first ? first[0] : "-"} 以降）` }),
+      el("div", { className: "vz-title", textContent: T("ドメイン {0}（traefik のアクセスログ・{1} 以降）", d.host, first ? first[0] : "-") }),
       qk ? kpis(qk) : null, legendEl("access"), barChart(d.series, { mode: "access" }), tableEl(d.series, "access")));
-    if (d.top && d.top.length) box.append(topTable(`${d.host} でよく呼ばれた操作（型）`, d.top));
+    if (d.top && d.top.length) box.append(topTable(T("{0} でよく呼ばれた操作（型）", d.host), d.top));
   }
   if (!j.req_seen && !(j.domains || []).length) {
     box.append(el("p", { className: "muted", textContent:
-      "このコンテナはアクセスをログに出していないため、アクセス数は分かりません。同じシステムのほかのコンテナや「利用状況」の画面で、システム単位の判定を見てください。" }));
+      T("このコンテナはアクセスをログに出していないため、アクセス数は分かりません。同じシステムのほかのコンテナや「利用状況」の画面で、システム単位の判定を見てください。") }));
   }
-  if (j.top && j.top.length) box.append(el("h3", { className: "sec", textContent: "よく呼ばれた操作" }), topTable("操作（数字・ID は伏せた型）", j.top));
+  if (j.top && j.top.length) box.append(el("h3", { className: "sec", textContent: T("よく呼ばれた操作") }), topTable(T("操作（数字・ID は伏せた型）"), j.top));
   box.append(accessHelp());
 }
 
 function topTable(title, rows) {
-  const t = el("table", { className: "tbl" }, el("tr", {}, el("th", { textContent: title }), el("th", { textContent: "件数" })));
+  const t = el("table", { className: "tbl" }, el("tr", {}, el("th", { textContent: title }), el("th", { textContent: T("件数") })));
   for (const [p, c] of rows) t.append(el("tr", {}, el("td", { textContent: p }), el("td", { className: "num", textContent: num(c) })));
   return t;
 }
 
 export function accessHelp() {
-  return helpBox("数え方", [
-    "VM で docker logs を読み、アクセスの書式（\"GET /x HTTP/1.1\" 200、GET /x 200 1.2 ms など）の行を日ごとに数えます。ログ本文は持ち出しません。",
-    "操作 = 400 未満で、画面・静的ファイル・探査・ヘルスチェックのどれでもない要求（API の呼び出しなど）。実際に使われている目安です。",
-    "ページ表示・静的 = / や .js .css 画像など。人の閲覧とボットの両方を含みます。エラー・探査 = 400 以上、または .env や .php などを探す要求。",
-    "/health・/metrics・127.0.0.1 からの要求・OPTIONS / HEAD は数えません。日付はビューアのタイムゾーン（LV_TZ）です。",
-    "traefik のアクセスログを有効にした VM では、ドメインごとの件数・5xx・応答時間も数えます（有効にした日から）。",
-    "棒をクリックすると、その日のログを開きます（docker logs が残っている範囲）。",
+  return helpBox(T("数え方"), [
+    T("ログのアクセスの行を日ごとに数えます（本文は持ち出しません）。"),
+    T("操作 = 400 未満の API などの要求。ページ表示・静的 = 画面・.js・画像など（ボットを含む）。"),
+    T("400 以上・探査 = 400 以上の応答と、.env・.php などを探す要求。"),
+    T("/health・/metrics・内部（127.0.0.1）・OPTIONS・HEAD は数えません。"),
+    T("棒をクリックすると、その日のログを開きます。"),
   ]);
 }
 
@@ -399,16 +399,16 @@ async function loadMetrics() {
   const j = await api("/api/metrics?" + new URLSearchParams({ host: cur.hid, container: cur.target, days: 7 }));
   if (!j.ok) { box.append(el("div", { className: "none", textContent: j.error })); return; }
   const pts = j.points || [];
-  box.append(el("h2", { className: "vz-h", textContent: `${cur.target} の資源（過去 7 日・${pts.length} 回の計測）` }));
+  box.append(el("h2", { className: "vz-h", textContent: T("{0} の資源（過去 7 日・{1} 回の計測）", cur.target, pts.length) }));
   if (!pts.length) {
-    box.append(el("p", { className: "muted", textContent: "まだ計測していません。計測は 1 時間ごとに自動で行います（概要の画面の「今すぐ計測」でも実行できます）。" }));
+    box.append(el("p", { className: "muted", textContent: T("まだ計測していません。計測は 1 時間ごとに自動で行います（概要の画面の「今すぐ計測」でも実行できます）。") }));
     return;
   }
   const g = (j.trends.growth || []).find((x) => x.container === cur.target);
-  if (g) box.append(el("p", { className: "warnline", textContent: `メモリが増え続けています: ${g.days} 日で +${bytes(g.rise)}（1 日 +${bytes(g.per_day)}）` }));
+  if (g) box.append(el("p", { className: "warnline", textContent: T("メモリが増え続けています: {0} 日で +{1}（1 日 +{2}）", g.days, bytes(g.rise), bytes(g.per_day)) }));
   box.append(el("div", { className: "line-grid" },
-    lineChart(pts.map((p) => [p[0], p[2]]), { title: "メモリ使用量", fmt: bytes }),
-    lineChart(pts.map((p) => [p[0], p[1]]), { title: "CPU 使用率（%・1 CPU = 100）", fmt: (v) => `${+v.toFixed(1)}` })));
+    lineChart(pts.map((p) => [p[0], p[2]]), { title: T("メモリ使用量"), fmt: bytes }),
+    lineChart(pts.map((p) => [p[0], p[1]]), { title: T("CPU 使用率（%・1 CPU = 100）"), fmt: (v) => `${+v.toFixed(1)}` })));
 }
 
 // ---------------------------------------------------------------- 説明（生成済みの文書）
@@ -417,12 +417,12 @@ async function loadDoc() {
   box.textContent = "";
   const project = cur.item.project;
   if (!project || !(cur.host.docs || []).includes(project)) {
-    box.append(el("div", { className: "none", textContent: "このシステムの説明文書はありません（docs/<VM の id>/<compose 名>/ に置いた文書を表示します）。" }));
+    box.append(el("div", { className: "none", textContent: T("このシステムの説明文書はありません（docs/<VM の id>/<compose 名>/ に置いた文書を表示します）。") }));
     return;
   }
   const j = await api("/api/doc?" + new URLSearchParams({ host: cur.hid, project }));
   if (!j.ok) { box.append(el("div", { className: "none", textContent: j.error })); return; }
-  box.append(el("div", { className: "meta", textContent: `システム: ${j.project || project}・作成: ${fmtTime(j.generated_at)}` }));
+  box.append(el("div", { className: "meta", textContent: T("システム: {0}・作成: {1}", j.project || project, fmtTime(j.generated_at)) }));
   for (const md of [j.code, j.features]) {
     if (!md) continue;
     const body = el("div", { className: "md" });

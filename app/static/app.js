@@ -1,4 +1,5 @@
 // 入口: 左の一覧、画面の切り替え（URL の #）、再調査、テーマ、Ctrl+K の移動。
+import { LANGS, T, lang, setLang, translateDom } from "./i18n.js";
 import { $, $$, api, el, fmtTime, showDialog } from "./util.js";
 import { S, go, hostIp, loadHosts, parseHash, targetHash } from "./state.js";
 import * as overview from "./overview.js";
@@ -8,6 +9,8 @@ import * as gcp from "./gcp.js";
 import * as target from "./target.js";
 
 const ROLE = { app: "APP", db: "DB", proxy: "PROXY", host: "SVC", file: "FILE" };
+// 札の意味（凡例の代わりに title で出す）
+const ROLE_TIP = { app: T("アプリのコンテナ"), db: T("データベースのコンテナ"), proxy: T("リバースプロキシ"), host: T("ホストのサービス（systemd）"), file: T("ログファイル") };
 const VIEWS = { overview, health, usage, gcp, t: target };
 let active = null;
 
@@ -33,7 +36,7 @@ function renderTree() {
     const count = h.groups.reduce((n, g) => n + g.items.length, 0);
     const det = el("details", { className: "host", open: true },
       el("summary", {}, el("span", { textContent: h.host }),
-        el("span", { className: "hmeta", textContent: `${count} 件`, title: `調査: ${fmtTime(h.discovered_at)}` })));
+        el("span", { className: "hmeta", textContent: T("{0} 件", count), title: T("調査: {0}", fmtTime(h.discovered_at)) })));
     if (h.error) det.append(el("div", { className: "err", textContent: h.error }));
     let shown = 0;
     for (const g of h.groups) {
@@ -45,10 +48,10 @@ function renderTree() {
         : el("div", { className: "gname", textContent: g.name }));
       for (const it of items) {
         const row = el("a", { className: "item", href: targetHash(h.id, it.kind, it.target, onTarget && cur && (it.kind === "docker" || ["log", "doc"].includes(cur.tab)) ? cur.tab : "log") },
-          el("span", { className: `badge b-${it.role}`, textContent: ROLE[it.role] }), el("span", { className: "iname", textContent: it.label }),
-          it.restart_count ? el("span", { className: "rc", textContent: `↻${it.restart_count}` }) : null);
-        row.title = [it.image, (it.ports || []).join("  "), it.started_at ? `起動: ${fmtTime(it.started_at)}` : "",
-          it.restart_count ? `再起動回数: ${it.restart_count}` : ""].filter(Boolean).join("\n");
+          el("span", { className: `badge b-${it.role}`, textContent: ROLE[it.role], title: ROLE_TIP[it.role] || "" }), el("span", { className: "iname", textContent: it.label }),
+          it.restart_count ? el("span", { className: "rc", textContent: `↻${it.restart_count}`, title: T("再起動回数: {0}", it.restart_count) }) : null);
+        row.title = [it.image, (it.ports || []).join("  "), it.started_at ? T("起動: {0}", fmtTime(it.started_at)) : "",
+          it.restart_count ? T("再起動回数: {0}", it.restart_count) : ""].filter(Boolean).join("\n");
         if (onTarget && cur && cur.hid === h.id && cur.kind === it.kind && cur.target === it.target) row.classList.add("sel");
         gd.append(row);
         shown++;
@@ -63,28 +66,28 @@ function renderTree() {
 async function rediscover() {
   const btn = $("#rediscover");
   btn.disabled = true;
-  showDialog("再調査中…", el("p", { textContent: "登録済みの VM に読み取り専用の調査を実行しています（1 台 5〜15 秒）。" }));
+  showDialog(T("再調査中…"), el("p", { textContent: T("登録済みの VM に読み取り専用の調査を実行しています（1 台 5〜15 秒）。") }));
   const j = await api("/api/discover?host=all", { method: "POST" });
   btn.disabled = false;
-  if (!j.ok) { showDialog("再調査できませんでした", el("p", { className: "ng", textContent: j.error })); return; }
+  if (!j.ok) { showDialog(T("再調査できませんでした"), el("p", { className: "ng", textContent: j.error })); return; }
   const frag = document.createDocumentFragment();
   for (const r of j.results) {
     if (!r.ok) { frag.append(el("h3", { className: "ng", textContent: `✕ ${hostIp(r.host)}` }), el("p", { className: "ng", textContent: r.error })); continue; }
-    frag.append(el("h3", { className: "ok", textContent: `✓ ${hostIp(r.host)}：コンテナ ${r.containers} 個（${r.seconds} 秒）` }));
+    frag.append(el("h3", { className: "ok", textContent: T("✓ {0}：コンテナ {1} 個（{2} 秒）", hostIp(r.host), r.containers, r.seconds) }));
     const ul = el("ul");
-    if (!r.changes.length) ul.append(el("li", { textContent: `前回（${fmtTime(r.previous_at)}）から変化なし` }));
+    if (!r.changes.length) ul.append(el("li", { textContent: T("前回（{0}）から変化なし", fmtTime(r.previous_at)) }));
     for (const c of r.changes) ul.append(el("li", { textContent: c }));
-    for (const e of r.remote_errors || []) ul.append(el("li", { className: "ng", textContent: `調査中のエラー: ${e}` }));
+    for (const e of r.remote_errors || []) ul.append(el("li", { className: "ng", textContent: T("調査中のエラー: {0}", e) }));
     frag.append(ul);
   }
-  showDialog("再調査の結果", frag);
+  showDialog(T("再調査の結果"), frag);
   await loadHosts();
   renderTree();
 }
 
 // ---------------------------------------------------------------- Ctrl+K で移動
 function paletteItems() {
-  const items = [["🏠 概要", "#overview"], ["🩺 健康診断", "#health"], ["📊 利用状況", "#usage"], ["☁️ Google Cloud", "#gcp"]];
+  const items = [[T("🏠 概要"), "#overview"], [T("🩺 健康診断"), "#health"], [T("📊 利用状況"), "#usage"], ["☁️ Google Cloud", "#gcp"]];
   for (const h of S.hosts) for (const g of h.groups) for (const it of g.items) {
     items.push([`${it.label}　${h.host}${g.title ? " · " + g.title : ""}`, targetHash(h.id, it.kind, it.target, "log")]);
   }
@@ -123,7 +126,13 @@ function openPalette() {
 
 // ---------------------------------------------------------------- テーマ
 function renderThemeBtn() {
-  $("#theme-btn").textContent = document.documentElement.dataset.theme === "dark" ? "☀️ ライト" : "🌙 ダーク";
+  $("#theme-btn").textContent = document.documentElement.dataset.theme === "dark" ? T("☀️ ライト") : T("🌙 ダーク");
+}
+translateDom();
+{
+  const sel = $("#lang-sel");
+  for (const [k, v] of Object.entries(LANGS)) sel.append(el("option", { value: k, textContent: v, selected: k === lang }));
+  sel.addEventListener("change", () => setLang(sel.value));
 }
 $("#theme-btn").addEventListener("click", () => {
   const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

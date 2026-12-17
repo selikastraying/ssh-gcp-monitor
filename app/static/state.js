@@ -1,4 +1,5 @@
 // 画面の間で共有する状態と、URL の # での画面移動。
+import { T } from "./i18n.js";
 import { api } from "./util.js";
 
 export const S = { hosts: [] };
@@ -37,7 +38,7 @@ export const go = (hash) => { if (location.hash !== hash) location.hash = hash; 
 // 停止中のコンテナは一覧（ログを読める対象）に出ないため、移動できないことがある
 export function goContainer(hid, name, tab = "log", q = null) {
   if (!findItem(hid, "docker", name)) {
-    alert(`「${name}」はログを読める対象の一覧にありません（停止中のコンテナは出ません。再調査で増えることがあります）`);
+    alert(T("「{0}」はログを読める対象の一覧にありません（停止中のコンテナは出ません。再調査で増えることがあります）", name));
     return;
   }
   go(targetHash(hid, "docker", name, tab, q));

@@ -1,4 +1,5 @@
 // 画面全体で使う小さな部品。
+import { LOCALE, T } from "./i18n.js";
 export const $ = (s, root = document) => root.querySelector(s);
 export const $$ = (s, root = document) => [...root.querySelectorAll(s)];
 
@@ -12,9 +13,9 @@ export function el(tag, props = {}, ...kids) {
 export function fmtTime(iso) {
   if (!iso) return "";
   const d = new Date(iso);
-  return isNaN(d) ? iso : d.toLocaleString("ja-JP", { hour12: false });
+  return isNaN(d) ? iso : d.toLocaleString(LOCALE, { hour12: false });
 }
-export const num = (n) => (n == null ? "-" : Number(n).toLocaleString("ja-JP"));
+export const num = (n) => (n == null ? "-" : Number(n).toLocaleString(LOCALE));
 export const gb = (n) => (n == null ? "-" : `${(n / 1e9).toFixed(1)} GB`);
 export function bytes(n) {
   if (n == null) return "-";
@@ -24,7 +25,7 @@ export function bytes(n) {
 export function dur(s) {
   if (s == null) return "-";
   const d = Math.floor(s / 86400);
-  return d ? `${d} 日` : `${Math.floor(s / 3600)} 時間`;
+  return d ? T("{0} 日", d) : T("{0} 時間", Math.floor(s / 3600));
 }
 
 // JSON を返す API を呼ぶ。失敗時は { ok:false, error } を返す（例外にしない）
@@ -40,7 +41,7 @@ export async function api(path, opts = {}) {
     if (!r.ok) return Object.assign({ ok: false, status: r.status, error: j.error || `HTTP ${r.status}` }, j, { ok: false });
     return Object.assign(Array.isArray(j) ? { items: j } : j, { ok: true });
   } catch (e) {
-    return { ok: false, error: `通信に失敗しました: ${e}` };
+    return { ok: false, error: T("通信に失敗しました: {0}", e) };
   }
 }
 
@@ -52,7 +53,7 @@ export function showDialog(title, body, buttons) {
   b.append(body);
   const f = $("#dlg-buttons");
   f.textContent = "";
-  for (const btn of buttons || [el("button", { textContent: "閉じる", value: "close" })]) f.append(btn);
+  for (const btn of buttons || [el("button", { textContent: T("閉じる"), value: "close" })]) f.append(btn);
   if (!d.open) d.showModal();
   return d;
 }
@@ -71,8 +72,9 @@ export function showTip(ev, rows) {
 }
 export const hideTip = () => { $("#vtip").hidden = true; };
 
-export function helpBox(title, items) {
-  return el("div", { className: "help" }, el("b", { textContent: title }),
+// 説明欄。既定で畳む（open: true で開いておく）
+export function helpBox(title, items, { open = false } = {}) {
+  return el("details", { className: "help", open }, el("summary", { textContent: title }),
     el("ul", {}, ...items.map((t) => el("li", { textContent: t }))));
 }
 

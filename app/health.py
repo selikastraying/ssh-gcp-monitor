@@ -48,6 +48,11 @@ CAT_RULES = [
 ]
 
 
+# 指摘の種類ごとの対処（画面と MCP で、種類ごとに 1 回だけ出す）
+HINTS = {
+    "public_port": "クラウドのファイアウォール（セキュリティリスト・セキュリティグループなど）で閉じているかを確認し、不要なら 127.0.0.1 に限定してください。",
+}
+
 def category(tmpl):
     return next((name for name, rx in CAT_RULES if rx.search(tmpl)), "app")
 
@@ -172,8 +177,7 @@ def judge(hid, cur, prev):
             ev = ([f"このコンテナのログに外部からの探査らしき行が 1 日 {probes} 件"] if probes else []) + \
                  ([f"ログイン失敗 1 日 {auths} 件"] if auths else [])
             add("high", "public_port", n, "管理用・DB 用のポートがインターネット側（0.0.0.0）に公開されています",
-                "ポート: " + "、".join(hi) + "。クラウドのファイアウォール（セキュリティリスト・セキュリティグループなど）で"
-                "閉じているかを確認し、不要なら 127.0.0.1 に限定してください。", ev)
+                "ポート: " + "、".join(hi), ev)
         if lo:
             add("low", "public_port_app", n, "アプリのポートを直接公開しています", "ポート: " + "、".join(lo))
 
@@ -327,10 +331,19 @@ def run_all(hosts):
     return JOB.run(hosts, work)
 
 
+def _short(f):
+    """以前の結果の detail に付いていた対処の文（HINTS と同じもの）を外す。"""
+    h = HINTS.get(f.get("rule"))
+    d = f.get("detail") or ""
+    return dict(f, detail=d[:-len(h) - 1]) if h and d.endswith("。" + h) else f
+
+
 def view(run):
     acks = load_acks()
     out = {k: run.get(k) for k in ("run_id", "run_at", "previous", "summary", "resolved", "domains")}
-    out["findings"] = [dict(f, ack=acks.get(f["key"])) for f in run["findings"]]
+    out["findings"] = [dict(_short(f), ack=acks.get(f["key"])) for f in run["findings"]]
+    # 同じ種類の指摘に共通の対処は、指摘ごとではなく 1 回だけ出す
+    out["hints"] = {r: HINTS[r] for r in dict.fromkeys(f["rule"] for f in run["findings"]) if r in HINTS}
     out["hosts"] = {}
     for hid, d in run["hosts"].items():
         if d.get("error"):

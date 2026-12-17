@@ -32,6 +32,10 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "app"))
+import i18n  # noqa: E402
+from i18n import T  # noqa: E402
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 HOSTS = os.path.join(ROOT, "config", "hosts.json")
 GCP_CONF = os.path.join(ROOT, "config", "gcp.json")
@@ -53,7 +57,7 @@ if journalctl -n 1 --no-pager >/dev/null 2>&1; then echo "journal=ok"; else echo
 
 
 def die(msg):
-    print(f"エラー: {msg}", file=sys.stderr)
+    print(T("エラー: {0}", msg), file=sys.stderr)
     sys.exit(1)
 
 
@@ -102,9 +106,9 @@ def write_override(hosts):
     for h in hosts:
         src = key_path_of(h)
         if seen.get(h["key"], src) != src:
-            die(f"鍵の名前 {h['key']} が別のファイル（{seen[h['key']]} と {src}）で重なっています。--key のファイル名を変えてください")
+            die(T("鍵の名前 {0} が別のファイル（{1} と {2}）で重なっています。--key のファイル名を変えてください", h['key'], seen[h['key']], src))
         seen[h["key"]] = src
-    lines = ["# 自動生成（hostctl.py）。手で編集しない。config/hosts.json に載っている鍵だけを読み取り専用で渡す",
+    lines = [T("# 自動生成（hostctl.py）。手で編集しない。config/hosts.json に載っている鍵だけを読み取り専用で渡す"),
              "services:", "  vm-log-viewer:"]
     adc = gcp_conf().get("adc")
     mounts = [f"{host_side(src)}:/ssh/{name}:ro" for name, src in sorted(seen.items())]
@@ -131,63 +135,64 @@ def prepare_dirs():
         open(KNOWN, "a").close()
         os.chmod(KNOWN, 0o600)
     if os.path.isdir(KNOWN):
-        die(f"{KNOWN} がフォルダになっています（以前 Docker が作った可能性）。中身を確認してから削除し、もう一度実行してください")
+        die(T("{0} がフォルダになっています（以前 Docker が作った可能性）。中身を確認してから削除し、もう一度実行してください", KNOWN))
 
 
 def ensure_known(ip, trust):
     if subprocess.run(["ssh-keygen", "-F", ip, "-f", KNOWN], capture_output=True).returncode == 0:
-        print(f"・ホスト鍵: known_hosts に登録済み")
+        print(T("・ホスト鍵: known_hosts に登録済み"))
         return
     p = subprocess.run(["ssh-keyscan", "-T", "10", ip], capture_output=True, text=True)
     keys = [l for l in p.stdout.splitlines() if l and not l.startswith("#")]
     if not keys:
-        die(f"{ip} からホスト鍵を取得できません（rc={p.returncode} stderr={p.stderr.strip()[-300:]!r}）。IP と 22 番ポートを確認してください")
+        die(T("{0} からホスト鍵を取得できません（rc={1} stderr={2}）。IP と 22 番ポートを確認してください", ip, p.returncode, repr(p.stderr.strip()[-300:])))
     with tempfile.NamedTemporaryFile("w", delete=False) as t:
         t.write("\n".join(keys) + "\n")
     fp = subprocess.run(["ssh-keygen", "-lf", t.name], capture_output=True, text=True).stdout.strip()
     os.unlink(t.name)
-    print(f"・{ip} は初めての接続です。ホスト鍵の指紋:\n" + "\n".join("    " + l for l in fp.splitlines()))
+    print(T("・{0} は初めての接続です。ホスト鍵の指紋:\n", ip) + "\n".join("    " + l for l in fp.splitlines()))
     if not trust:
         if not sys.stdin.isatty():
-            die("確認が必要です。指紋をクラウドのコンソール等で確かめてから --trust-new を付けて実行してください")
-        ans = input("  この指紋で正しいですか（クラウドのコンソールで確認できます）[y/N]: ").strip().lower()
+            die(T("確認が必要です。指紋をクラウドのコンソール等で確かめてから --trust-new を付けて実行してください"))
+        ans = input(T("  この指紋で正しいですか（クラウドのコンソールで確認できます）[y/N]: ")).strip().lower()
         if ans not in ("y", "yes"):
-            die("中止しました（known_hosts は変更していません）")
+            die(T("中止しました（known_hosts は変更していません）"))
     with open(KNOWN, "a", encoding="utf-8") as f:
         f.write("\n".join(keys) + "\n")
-    print(f"・ホスト鍵を {short_path(KNOWN)} に追記しました")
+    print(T("・ホスト鍵を {0} に追記しました", short_path(KNOWN)))
 
 
 def check(ip, key, user):
     """接続して前提条件を調べる。戻り値は dict。致命的な問題は die。"""
     if not HOST_RE.match(ip):
-        die(f"IP（ホスト名）が不正: {ip!r}")
+        die(T("IP（ホスト名）が不正: {0}", repr(ip)))
     if not os.path.isfile(key):
-        die(f"鍵が見つかりません: {key}")
+        die(T("鍵が見つかりません: {0}", key))
     mode = os.stat(key).st_mode & 0o777
     if mode & 0o077:
-        die(f"鍵のパーミッションが緩すぎます（{oct(mode)}）。ssh が拒否するので chmod 600 {shlex.quote(key)} を実行してください")
+        die(T("鍵のパーミッションが緩すぎます（{0}）。ssh が拒否するので chmod 600 {1} を実行してください", oct(mode), shlex.quote(key)))
     p = subprocess.run(ssh_base(ip, key, user) + ["bash -s"], input=REMOTE_CHECK, capture_output=True, text=True, timeout=60)
     if p.returncode != 0:
-        die(f"SSH で接続できません（rc={p.returncode}）: {p.stderr.strip()[-400:]}")
+        die(T("SSH で接続できません（rc={0}）: {1}", p.returncode, p.stderr.strip()[-400:]))
     info = dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l)
-    print(f"・接続: OK（{user}@{ip}、hostname={info.get('hostname')}、{info.get('os')}）")
+    print(T("・接続: OK（{0}@{1}、hostname={2}、{3}）", user, ip, info.get('hostname'), info.get('os')))
     if not info.get("python3"):
-        die("VM に python3 がありません。調査・健康診断・アクセス集計は python3 で動くため、追加できません")
-    print(f"・python3: {info['python3']}")
+        die(T("VM に python3 がありません。調査・健康診断・アクセス集計は python3 で動くため、追加できません"))
+    print(T("・python3: {0}", info['python3']))
     d = info.get("docker", "none")
     if d.startswith("ok"):
-        print(f"・docker: 使える（動いているコンテナ {d.split()[1]} 個）")
+        print(T("・docker: 使える（動いているコンテナ {0} 個）", d.split()[1]))
     elif d == "noperm":
-        print(f"・docker: 権限なし（警告）。{user} を docker グループに入れないとコンテナのログは読めません")
+        print(T("・docker: 権限なし（警告）。{0} を docker グループに入れないとコンテナのログは読めません", user))
     else:
-        print("・docker: なし（systemd とログファイルだけを表示します）")
-    print(f"・journalctl: {'使える' if info.get('journal') == 'ok' else '使えない（警告。systemd のログは読めません）'}")
+        print(T("・docker: なし（systemd とログファイルだけを表示します）"))
+    print(T("・journalctl: {0}", T('使える') if info.get('journal') == 'ok' else T('使えない（警告。systemd のログは読めません）')))
     return info
 
 
 def api(path, method="GET", timeout=180):
-    req = urllib.request.Request(URL + path, method=method, data=b"" if method == "POST" else None)
+    req = urllib.request.Request(URL + path, method=method, data=b"" if method == "POST" else None,
+                                 headers={"Cookie": "lv_lang=" + i18n.get()})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
 
@@ -196,48 +201,48 @@ def restart_viewer(build=False, force=False):
     prepare_dirs()
     if not os.path.exists(OVERRIDE):
         write_override(load())
-    print(f"・ビューアを{'ビルドして' if build else '作り直して'}います（docker compose up -d{' --build' if build else ''}）…")
+    print(T("・ビューアを{0}います（docker compose up -d{1}）…", T('ビルドして') if build else T('作り直して'), ' --build' if build else ''))
     p = subprocess.run(["docker", "compose", "up", "-d"] + (["--build"] if build else []) + (["--force-recreate"] if force else []),
                        cwd=ROOT, capture_output=True, text=True)
     if p.returncode != 0:
-        die(f"docker compose up に失敗（rc={p.returncode}）: {p.stderr.strip()[-600:]}")
+        die(T("docker compose up に失敗（rc={0}）: {1}", p.returncode, p.stderr.strip()[-600:]))
     for _ in range(60):
         try:
             api("/api/hosts", timeout=5)
             return
         except Exception:  # noqa: BLE001
             time.sleep(1)
-    die(f"ビューアが 60 秒以内に応答しません（{URL}）。docker compose logs を確認してください")
+    die(T("ビューアが 60 秒以内に応答しません（{0}）。docker compose logs を確認してください", URL))
 
 
 def cmd_setup(a):
-    print("・前提の確認")
+    print(T("・前提の確認"))
     bad = []
-    for cmd, why in (("docker", "Docker（Docker Desktop・colima など）"), ("ssh", "OpenSSH クライアント"), ("ssh-keygen", "OpenSSH"),
+    for cmd, why in (("docker", T("Docker（Docker Desktop・colima など）")), ("ssh", T("OpenSSH クライアント")), ("ssh-keygen", "OpenSSH"),
                      ("ssh-keyscan", "OpenSSH")):
-        print(f"    {cmd}: {shutil.which(cmd) or '見つかりません'}")
+        print(f"    {cmd}: {shutil.which(cmd) or T('見つかりません')}")
         if not shutil.which(cmd):
             bad.append(why)
     if sys.version_info < (3, 8):
-        bad.append(f"Python 3.8 以上（いまは {sys.version.split()[0]}）")
+        bad.append(T("Python 3.8 以上（いまは {0}）", sys.version.split()[0]))
     if shutil.which("docker"):
         p = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
         print(f"    docker compose: {p.stdout.strip() or p.stderr.strip()[:200]}")
         if p.returncode != 0:
-            bad.append("Docker Compose v2（docker compose）")
+            bad.append(T("Docker Compose v2（docker compose）"))
         elif subprocess.run(["docker", "info"], capture_output=True).returncode != 0:
-            bad.append("動いている Docker エンジン")
-    print(f"    gcloud（Google Cloud を使う場合だけ）: {find_gcloud() or '見つかりません'}")
+            bad.append(T("動いている Docker エンジン"))
+    print(T("    gcloud（Google Cloud を使う場合だけ）: {0}", find_gcloud() or T('見つかりません')))
     if bad:
-        die("足りないもの: " + "、".join(bad) + "。./bootstrap.sh で確認し、./bootstrap.sh --install で入れて起動できます")
+        die(T("足りないもの: ") + "、".join(bad) + T("。./bootstrap.sh で確認し、./bootstrap.sh --install で入れて起動できます"))
     prepare_dirs()
     write_override(load())
     restart_viewer(build=True)
     n = len(load())
-    print(f"\nセットアップ完了: {URL} を開いてください（登録済みの VM {n} 台）。")
+    print(T("\nセットアップ完了: {0} を開いてください（登録済みの VM {1} 台）。", URL, n))
     if not n:
-        print("次は VM を追加します: python3 hostctl.py add <IP> --key <SSH 秘密鍵のパス> [--user ubuntu]")
-    print("AI ツールから使うには: python3 hostctl.py mcp")
+        print(T("次は VM を追加します: python3 hostctl.py add <IP> --key <SSH 秘密鍵のパス> [--user ubuntu]"))
+    print(T("AI ツールから使うには: python3 hostctl.py mcp"))
 
 
 def cmd_mcp(a):
@@ -245,42 +250,40 @@ def cmd_mcp(a):
     srv = os.path.join(ROOT, "mcp_server.py")
     if a.register == "claude":
         if not shutil.which("claude"):
-            die("claude コマンドが見つかりません（Claude Code をインストールしてください）")
+            die(T("claude コマンドが見つかりません（Claude Code をインストールしてください）"))
         subprocess.run(["claude", "mcp", "remove", "--scope", "user", "vm-log-viewer"], capture_output=True)
-        p = subprocess.run(["claude", "mcp", "add", "--scope", "user", "vm-log-viewer", "--", py, srv], capture_output=True, text=True)
+        env = ["-e", "LV_LANG=" + i18n.norm(os.environ["LV_LANG"])] if i18n.norm(os.environ.get("LV_LANG")) else []
+        p = subprocess.run(["claude", "mcp", "add", "--scope", "user"] + env + ["vm-log-viewer", "--", py, srv], capture_output=True, text=True)
         if p.returncode != 0:
-            die(f"登録に失敗（rc={p.returncode}）: {(p.stderr or p.stdout).strip()[-400:]}")
+            die(T("登録に失敗（rc={0}）: {1}", p.returncode, (p.stderr or p.stdout).strip()[-400:]))
         print(p.stdout.strip())
-        print("登録しました。Claude Code の新しいセッションから使えます（いま開いているセッションには読み込まれません）。")
+        print(T("登録しました。Claude Code の新しいセッションから使えます（いま開いているセッションには読み込まれません）。"))
         return
     conf = {"mcpServers": {"vm-log-viewer": {"command": py, "args": [srv]}}}
-    print("■ Claude Code（ユーザー全体に登録）\n"
-          f"  claude mcp add --scope user vm-log-viewer -- {shlex.quote(py)} {shlex.quote(srv)}\n"
-          "  （python3 hostctl.py mcp --register claude でも同じ）\n")
-    print("■ Claude Desktop・Cursor・Gemini CLI など（各ツールの MCP 設定 JSON の mcpServers に追加）\n"
+    print(T("■ Claude Code（ユーザー全体に登録）\n  claude mcp add --scope user vm-log-viewer -- {0} {1}\n  （python3 hostctl.py mcp --register claude でも同じ）\n", shlex.quote(py), shlex.quote(srv)))
+    print(T("■ Claude Desktop・Cursor・Gemini CLI など（各ツールの MCP 設定 JSON の mcpServers に追加）\n")
           + json.dumps(conf, ensure_ascii=False, indent=2) + "\n")
-    print("■ Codex CLI（~/.codex/config.toml）\n"
-          f"  [mcp_servers.vm-log-viewer]\n  command = {json.dumps(py)}\n  args = [{json.dumps(srv)}]\n")
-    print(f"ビューア（{URL}）が動いている必要があります。ポートを変えたときは環境変数 LV_URL を渡してください。")
+    print(T("■ Codex CLI（~/.codex/config.toml）\n  [mcp_servers.vm-log-viewer]\n  command = {0}\n  args = [{1}]\n", json.dumps(py), json.dumps(srv)))
+    print(T("ビューア（{0}）が動いている必要があります。ポートを変えたときは環境変数 LV_URL を渡してください。", URL))
 
 
 def cmd_check(a):
     key = os.path.abspath(os.path.expanduser(a.key))
     ensure_known(a.ip, a.trust_new)
     check(a.ip, key, a.user)
-    print("前提条件は満たしています（add で追加できます）")
+    print(T("前提条件は満たしています（add で追加できます）"))
 
 
 def cmd_add(a):
     hosts = load()
     if any(h["host"] == a.ip for h in hosts):
-        die(f"{a.ip} は追加済みです（python3 hostctl.py list）")
+        die(T("{0} は追加済みです（python3 hostctl.py list）", a.ip))
     key = os.path.abspath(os.path.expanduser(a.key))
     ensure_known(a.ip, a.trust_new)
     info = check(a.ip, key, a.user)
     hid = a.id or re.sub(r"[^\w.\-]", "_", info.get("hostname") or a.ip)[:64]
     if not ID_RE.match(hid):
-        die(f"id が不正: {hid!r}（英数字・_・.・- だけ）")
+        die(T("id が不正: {0}（英数字・_・.・- だけ）", repr(hid)))
     if any(h["id"] == hid for h in hosts):
         hid = f"{hid}_{a.ip.replace('.', '_').replace(':', '_')}"
     name = os.path.basename(key)
@@ -292,43 +295,42 @@ def cmd_add(a):
     hosts.append(entry)
     write_override(hosts)
     save(hosts)
-    print(f"・config/hosts.json に追加: {json.dumps(entry, ensure_ascii=False)}")
+    print(T("・config/hosts.json に追加: {0}", json.dumps(entry, ensure_ascii=False)))
     prepare_dirs()
     restart_viewer()
-    print("・VM を調査しています…")
+    print(T("・VM を調査しています…"))
     r = api(f"/api/discover?host={hid}", method="POST")["results"][0]
     if not r.get("ok"):
-        die(f"調査に失敗: {r.get('error')}")
-    print(f"・調査完了: コンテナ {r.get('containers')} 個（{r.get('seconds')} 秒）")
-    print(f"\n{a.ip} を追加しました。画面（{URL}）を再読み込みすると表示されます。"
-          "健康診断と利用状況は次の定期実行から含まれます。すぐ見るときは各画面の「今すぐ実行／集計」を押してください。")
+        die(T("調査に失敗: {0}", r.get('error')))
+    print(T("・調査完了: コンテナ {0} 個（{1} 秒）", r.get('containers'), r.get('seconds')))
+    print(T("\n{0} を追加しました。画面（{1}）を再読み込みすると表示されます。健康診断と利用状況は次の定期実行から含まれます。すぐ見るときは各画面の「今すぐ実行／集計」を押してください。", a.ip, URL))
 
 
 def cmd_remove(a):
     hosts = load()
     left = [h for h in hosts if a.target not in (h["id"], h["host"])]
     if len(left) == len(hosts):
-        die(f"見つかりません: {a.target!r}")
+        die(T("見つかりません: {0}", repr(a.target)))
     gone = [h for h in hosts if h not in left][0]
     write_override(left)
     save(left)
-    print(f"・config/hosts.json から削除: {gone['host']}（id: {gone['id']}）")
+    print(T("・config/hosts.json から削除: {0}（id: {1}）", gone['host'], gone['id']))
     restart_viewer()
-    print("削除しました。過去の調査・健康診断・集計（data/）と known_hosts はそのまま残しています")
+    print(T("削除しました。過去の調査・健康診断・集計（data/）と known_hosts はそのまま残しています"))
 
 
 def cmd_list(a):
     for h in load():
         k = key_path_of(h)
-        print(f"{h['host']:16} id={h['id']:28} user={h.get('user', 'ubuntu'):8} 鍵={short_path(k)}{'' if os.path.isfile(k) else '（見つかりません）'}")
+        print(T("{0} id={1} user={2} 鍵={3}{4}", format(h['host'], "16"), format(h['id'], "28"), format(h.get('user', 'ubuntu'), "8"), short_path(k), '' if os.path.isfile(k) else T('（見つかりません）')))
 
 
 def cmd_sync(a):
     prepare_dirs()
     write_override(load())
-    print(f"・{os.path.basename(OVERRIDE)} を作り直しました")
+    print(T("・{0} を作り直しました", os.path.basename(OVERRIDE)))
     restart_viewer()
-    print("完了")
+    print(T("完了"))
 
 
 def find_gcloud():
@@ -340,7 +342,7 @@ def find_gcloud():
 def gcloud():
     g = find_gcloud()
     if not g:
-        die("gcloud が見つかりません。./bootstrap.sh --install --gcloud で入れられます")
+        die(T("gcloud が見つかりません。./bootstrap.sh --install --gcloud で入れられます"))
     return g
 
 
@@ -360,38 +362,36 @@ def cmd_gcp(a):
     conf = gcp_conf()
     if a.action == "status":
         adc = conf.get("adc")
-        print(f"ADC: {short_path(adc) if adc else '未設定'}{'' if not adc or os.path.isfile(adc) else '（ファイルがありません）'}"
-              f"・読み取り専用: {'はい' if conf.get('readonly') else 'いいえ'}")
+        print(T("ADC: {0}{1}・読み取り専用: {2}", short_path(adc) if adc else T('未設定'), '' if not adc or os.path.isfile(adc) else T('（ファイルがありません）'), T('はい') if conf.get('readonly') else T('いいえ')))
         try:
             st = api("/api/gcp/status", timeout=30)
-            print(f"ビューア: {'ログイン済み' if st.get('signed_in') else '未ログイン'}（{st.get('source') or '-'}）{st.get('error') or ''}")
+            print(T("ビューア: {0}（{1}）{2}", T('ログイン済み') if st.get('signed_in') else T('未ログイン'), st.get('source') or '-', st.get('error') or ''))
         except Exception as e:  # noqa: BLE001
-            print(f"ビューアに接続できません: {e}")
+            print(T("ビューアに接続できません: {0}", e))
         return
     if a.action == "off":
         if os.path.exists(GCP_CONF):
             os.remove(GCP_CONF)
         write_override(load())
         restart_viewer(force=True)
-        print("Google Cloud の ADC をビューアに渡すのをやめました（gcloud 側のログインはそのままです）")
+        print(T("Google Cloud の ADC をビューアに渡すのをやめました（gcloud 側のログインはそのままです）"))
         return
     g = gcloud()
     scopes = GCP_SCOPES + (".read-only" if a.readonly else "")
     cmd = [g, "auth", "application-default", "login", f"--scopes={scopes}"]
     if headless():
         if not sys.stdin.isatty():
-            die("ブラウザの無い機械では、表示される URL を手元のブラウザで開き、表示されたコードを貼り付けます。"
-                f"ご自身のターミナルで実行してください: python3 hostctl.py gcp login{' --readonly' if a.readonly else ''}")
+            die(T("ブラウザの無い機械では、表示される URL を手元のブラウザで開き、表示されたコードを貼り付けます。ご自身のターミナルで実行してください: python3 hostctl.py gcp login{0}", ' --readonly' if a.readonly else ''))
         cmd.append("--no-launch-browser")
-        print("・表示される URL を手元のブラウザで開いてログインし、表示されたコードをここに貼り付けてください")
+        print(T("・表示される URL を手元のブラウザで開いてログインし、表示されたコードをここに貼り付けてください"))
     else:
-        print("・ブラウザで Google にログインしてください（gcloud auth application-default login）")
+        print(T("・ブラウザで Google にログインしてください（gcloud auth application-default login）"))
     p = subprocess.run(cmd)
     if p.returncode != 0:
-        die(f"ログインに失敗しました（rc={p.returncode}）")
+        die(T("ログインに失敗しました（rc={0}）", p.returncode))
     adc = adc_path(g)
     if not os.path.isfile(adc):
-        die(f"ADC のファイルが見つかりません: {short_path(adc)}")
+        die(T("ADC のファイルが見つかりません: {0}", short_path(adc)))
     os.makedirs(os.path.dirname(GCP_CONF), exist_ok=True)
     with open(GCP_CONF, "w", encoding="utf-8") as f:
         json.dump({"adc": adc, "readonly": bool(a.readonly)}, f, ensure_ascii=False, indent=1)
@@ -399,8 +399,8 @@ def cmd_gcp(a):
     restart_viewer(force=True)
     st = api("/api/gcp/status", timeout=30)
     if not st.get("signed_in"):
-        die(f"ビューアからログインを確認できません: {st.get('error')}")
-    print(f"\nGoogle Cloud にログインしました。画面の「Google Cloud」を開いてください（{URL}/#gcp）。")
+        die(T("ビューアからログインを確認できません: {0}", st.get('error')))
+    print(T("\nGoogle Cloud にログインしました。画面の「Google Cloud」を開いてください（{0}/#gcp）。", URL))
 
 
 def reexec_with_docker_group():
@@ -424,17 +424,17 @@ def reexec_with_docker_group():
 
 def main():
     sys.stdout.reconfigure(line_buffering=True)   # エラー（stderr）と表示の順序がずれないように
-    ap = argparse.ArgumentParser(description="VM ログビューアのセットアップと VM の追加・削除")
+    ap = argparse.ArgumentParser(description=T("VM ログビューアのセットアップと VM の追加・削除"))
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup")
     s = sub.add_parser("mcp")
-    s.add_argument("--register", choices=["claude"], help="claude: Claude Code に登録する")
+    s.add_argument("--register", choices=["claude"], help=T("claude: Claude Code に登録する"))
     for n in ("check", "add"):
         s = sub.add_parser(n)
         s.add_argument("ip")
-        s.add_argument("--key", required=True, help="SSH 秘密鍵のパス")
+        s.add_argument("--key", required=True, help=T("SSH 秘密鍵のパス"))
         s.add_argument("--user", default="ubuntu")
-        s.add_argument("--trust-new", action="store_true", help="初回のホスト鍵を確認なしで登録する（指紋を別の手段で確認済みのとき）")
+        s.add_argument("--trust-new", action="store_true", help=T("初回のホスト鍵を確認なしで登録する（指紋を別の手段で確認済みのとき）"))
         if n == "add":
             s.add_argument("--id")
             s.add_argument("--label")
@@ -444,7 +444,7 @@ def main():
     sub.add_parser("sync")
     s = sub.add_parser("gcp")
     s.add_argument("action", choices=["login", "off", "status"])
-    s.add_argument("--readonly", action="store_true", help="読み取り専用の権限（cloud-platform.read-only）でログインする")
+    s.add_argument("--readonly", action="store_true", help=T("読み取り専用の権限（cloud-platform.read-only）でログインする"))
     a = ap.parse_args()
     if a.cmd in ("setup", "add", "remove", "sync", "gcp"):
         reexec_with_docker_group()

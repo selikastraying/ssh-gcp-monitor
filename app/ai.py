@@ -18,6 +18,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from common import log
+from i18n import T
 from redact import redact
 
 PROVIDERS = ("none", "anthropic", "openai-compatible")
@@ -181,13 +182,13 @@ def build_messages(req, c):
     refs = {f"L{i}": s for i, s in enumerate(log_lines, 1)}
     refs.update({f"S{i}": s for i, s in enumerate(sel, 1)})
     numbered = lambda p, arr: "\n".join(f"{p}{i}| {s}" for i, s in enumerate(arr, 1))  # noqa: E731
-    body = [f"## 見ている対象\n{desc or '- （不明）'}",
-            f"## 表示中のログ（全 {total} 行のうち新しい側の {len(log_lines)} 行。秘密情報らしい値は *** に伏せてある）",
+    body = [T("## 見ている対象\n{0}", desc or "- ?"),
+            T("## 表示中のログ（全 {0} 行のうち新しい側の {1} 行。秘密情報らしい値は *** に伏せてある）", total, len(log_lines)),
             f"<{tl}>\n" + _neutralize(numbered("L", log_lines), (tl, ts)) + f"\n</{tl}>"]
     if sel:
-        body.append(f"## 利用者が選んだ行（{len(sel)} 行。特に注目してほしい行）\n<{ts}>\n"
+        body.append(T("## 利用者が選んだ行（{0} 行。特に注目してほしい行）\n<{1}>\n", len(sel), ts)
                     + _neutralize(numbered("S", sel), (tl, ts)) + f"\n</{ts}>")
-    body.append(f"## 質問\n{question}")
+    body.append(T("## 質問\n{0}", question))
     msgs = []
     for h in (req.get("history") or [])[-MAX_HISTORY:]:
         if not isinstance(h, dict) or h.get("role") not in ("user", "assistant"):
@@ -297,7 +298,7 @@ def _open(c, headers, payload):
 
 
 def _anthropic(c, msgs, info):
-    payload = {"model": c["model"], "max_tokens": c["max_tokens"], "stream": True, "system": SYSTEM_PROMPT, "messages": msgs}
+    payload = {"model": c["model"], "max_tokens": c["max_tokens"], "stream": True, "system": T(SYSTEM_PROMPT), "messages": msgs}
     headers = {"x-api-key": c["key"], "anthropic-version": ANTHROPIC_VERSION}
     if c["effort"] in ("low", "medium", "high", "xhigh", "max"):
         payload["output_config"] = {"effort": c["effort"]}
@@ -328,7 +329,7 @@ def _anthropic(c, msgs, info):
 
 
 def _openai(c, msgs, info):
-    payload = {"model": c["model"], "stream": True, "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + msgs}
+    payload = {"model": c["model"], "stream": True, "messages": [{"role": "system", "content": T(SYSTEM_PROMPT)}] + msgs}
     headers = {"Authorization": f"Bearer {c['key']}"} if c["key"] else {}
     with _open(c, headers, payload) as resp:
         for _event, data in _sse_events(resp):

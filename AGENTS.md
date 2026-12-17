@@ -1,5 +1,7 @@
 # AGENTS.md — AI エージェント向けの手順
 
+**日本語** | [繁體中文](AGENTS.zh-TW.md) | [English](AGENTS.en.md)
+
 このファイルは、Claude Code などの AI エージェントが **このリポジトリをインストールし、ユーザーの VM を読めるようにし、その後の質問に答える** ための手順です。
 人向けの説明は [README.md](README.md) にあります。
 
@@ -96,6 +98,8 @@ python3 hostctl.py mcp --register claude
 
 ほかの AI ツール（Claude Desktop・Cursor・Gemini CLI・Codex CLI）は `python3 hostctl.py mcp` が設定例を表示するので、ユーザーに見せて、どのツールに登録するかを確認してから設定ファイルに追記します。
 
+MCP の説明文と結果は `LV_LANG`（`ja` / `zh-TW` / `en`。未設定なら `LANG` から判断）の言語になります。ユーザーが日本語以外を使うなら、登録するときにサーバーの環境変数に `LV_LANG` を足します（Claude Code なら `LV_LANG=en python3 hostctl.py mcp --register claude` で `-e LV_LANG=en` 付きで登録されます）。
+
 **登録した MCP は、いま開いているセッションには読み込まれません。** ユーザーには「新しいセッションから使える」と伝えます。
 同じセッションで続けて調べる必要があるときは、下の HTTP API を `curl` で使います。
 
@@ -123,6 +127,11 @@ python3 hostctl.py gcp login
 - キーは 0-9 に従い、ユーザー本人が `.env` に書きます。書いたら `docker compose up -d` を実行し、`GET /api/ai/status` の `enabled` が true か確かめます（キーは返りません）。
 - AI には道具を渡していません。VM や Google Cloud を変える機能を足さないでください（7 を参照）。
 
+## 4-3. 表示言語
+
+- 画面の言語（日本語 / 繁體中文 / English）は、ユーザーが画面の右上で選びます（ブラウザごとに保存）。サーバーからの文も同じ言語に訳されます。
+- `hostctl.py`・`mcp_server.py`・通知は `LV_LANG`（`ja` / `zh-TW` / `en`）に従います。通知の言語は `.env` に `LV_LANG` を書いて `docker compose up -d` します。
+
 ## 5. 使い方（質問への答え方）
 
 | ユーザーの質問 | 使うツール |
@@ -146,6 +155,7 @@ python3 hostctl.py gcp login
 ### HTTP API（MCP が使えないとき）
 
 ビューアは `http://127.0.0.1:8765` で次を受け付けます（`<id>` は `hostctl.py list` の id）。
+サーバーの文は Cookie `lv_lang`（`ja` / `zh-TW` / `en`）の言語になります（無ければ `LV_LANG`、それも無ければ日本語）。
 
 | メソッドとパス | 内容 |
 |---|---|
@@ -184,6 +194,8 @@ git pull && python3 hostctl.py setup
 - サーバーは Python 標準ライブラリだけで書かれています（依存を増やさない）。VM で動くスクリプト（`app/*_remote.py`）は VM の `python3` で動くので、古い Python（3.8）でも動く書き方にします。
 - VM に送るコマンドは読み取りだけにします。書き込み・起動・停止を加えないでください。Google Cloud の操作を増やすときは、`gcp.ACTIONS` に加え、名前の確認と監査記録を必ず通します。
 - 画面は `app/static/` の ES モジュールです（ビルドなし・外部ライブラリなし。CSP で外部スクリプトは読み込めません）。
+- 表示する文字列は日本語の原文で書き、同じ原文をキーにした訳を `app/static/i18n/zh-TW.json`・`en.json` に足します（値の差し込みは `{0}` `{1}`）。
+  画面は `T("…{0}…", 値)`（`i18n.js`）、CLI・MCP は `T()`（`app/i18n.py`）で包みます。サーバーのコードは日本語のまま返し、API の応答を返すときに `i18n.localize` が辞書の原文と照合して、Cookie `lv_lang` の言語に訳します（ログの本文には触れません）。訳が無い文は日本語のまま出ます。
 - AI への質問（`app/ai.py`）は標準ライブラリの `urllib` で各社の HTTP API を直接呼びます（SDK を入れない）。送るログは必ず `redact.py` を通して上限を付け、AI には道具（tool）を渡しません。
   確認は本物のキーを使わず、Anthropic 形式・OpenAI 互換形式の SSE を返す偽サーバーを手元に立てて `LV_ANTHROPIC_BASE_URL`・`LV_AI_BASE_URL` をそこに向けます。空の応答は失敗として扱います。
 - 変更後は `docker compose up -d --build` で反映し、画面と MCP（`python3 mcp_server.py` に JSON-RPC を流す）で確認します。

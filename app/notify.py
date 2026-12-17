@@ -4,6 +4,8 @@ import json
 import os
 import urllib.request
 
+from i18n import T, tr
+
 URL = os.environ.get("LV_NOTIFY_URL", "").strip()
 KIND = os.environ.get("LV_NOTIFY_KIND", "").strip().lower()
 MIN_SEV = os.environ.get("LV_NOTIFY_MIN", "mid").strip().lower()
@@ -29,7 +31,7 @@ def status():
 
 def send(title, lines, priority="default"):
     if not URL:
-        raise RuntimeError("通知先が設定されていません（.env の LV_NOTIFY_URL）")
+        raise RuntimeError(T("通知先が設定されていません（.env の LV_NOTIFY_URL）"))
     text = "\n".join(lines)
     k = kind()
     headers = {"User-Agent": "vm-log-viewer"}
@@ -55,11 +57,12 @@ def on_run(run, acks, ip_of):
     new = [f for f in run["findings"] if f.get("new") and ORDER[f["sev"]] <= limit and f["key"] not in acks]
     if not new:
         return 0
-    counts = "・".join(f"{SEV_JA[s]} {sum(1 for f in new if f['sev'] == s)} 件" for s in ("high", "mid") if any(f["sev"] == s for f in new))
-    lines = [f"[{SEV_JA[f['sev']]}] {ip_of(f['host'])} / {f['target']}: {f['title']}" for f in new[:15]]
+    # 言語は LV_LANG（定期実行には画面の言語が無いため）
+    counts = T("・").join(T("{0} {1} 件", T(SEV_JA[s]), sum(1 for f in new if f["sev"] == s)) for s in ("high", "mid") if any(f["sev"] == s for f in new))
+    lines = [f"[{T(SEV_JA[f['sev']])}] {ip_of(f['host'])} / {f['target']}: {tr(f['title'])}" for f in new[:15]]
     if len(new) > 15:
-        lines.append(f"…ほか {len(new) - 15} 件")
+        lines.append(T("…ほか {0} 件", len(new) - 15))
     if run.get("resolved"):
-        lines.append(f"前回から解消: {len(run['resolved'])} 件")
-    send(f"VM ログビューア: 新しい指摘 {counts}", lines, "high" if any(f["sev"] == "high" for f in new) else "default")
+        lines.append(T("前回から解消: {0} 件", len(run["resolved"])))
+    send(T("VM ログビューア: 新しい指摘 {0}", counts), lines, "high" if any(f["sev"] == "high" for f in new) else "default")
     return len(new)

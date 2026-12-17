@@ -2,6 +2,7 @@
 // - 送る文脈（対象・期間・行数・選んだ行）は自動で付け、欄に表示する。送った中身は「AI に送った内容」で開ける。
 // - 回答の根拠の引用 [L12] はサーバーが送った行と照合し、確認できた引用と「未確認」を札で示す。札をクリックするとその行へ移動する。
 // - 回答の「ログで確認できたこと」と「推測」は見た目を分ける。最後の回答は再生成・質問の手直しができる。
+import { LOCALE, T } from "./i18n.js";
 import { $, api, el } from "./util.js";
 import { mdToHtml } from "./md.js";
 
@@ -11,11 +12,11 @@ const KEEP = 40;          // 1 つのシステムで残す発言の数
 const KEEP_PREVIEW = 3;   // 送った中身（最大数万文字）を残す、直近の質問の数
 const CITE = /\[([LS])(\d{1,4})\]/g;
 const ERRLINE = /\b(error|err|fatal|critical|panic|exception|traceback|failed|failure|warn|warning)\b/i;
-const PROVIDER = { anthropic: "Anthropic", "openai-compatible": "OpenAI 互換" };
+const PROVIDER = { anthropic: "Anthropic", "openai-compatible": T("OpenAI 互換") };
 const QUICK = {
-  explain: ["このログを説明", "このログで何が起きているかを説明してください。主な出来事、正常か異常か、気になる点をまとめてください。"],
-  cause: ["エラーの原因は？", "このログのエラー・警告について、考えられる原因を挙げてください。確かめる方法（読み取りでできるもの）も添えてください。エラーが無ければそう答えてください。"],
-  picked: ["選んだ行の意味は？", "選んだ行が何を意味しているか、その前後で何が起きているかを説明してください。問題があるかどうかも教えてください。"],
+  explain: [T("このログを説明"), T("このログで何が起きているかを説明してください。主な出来事、正常か異常か、気になる点をまとめてください。")],
+  cause: [T("エラーの原因は？"), T("このログのエラー・警告について、考えられる原因を挙げてください。確かめる方法（読み取りでできるもの）も添えてください。エラーが無ければそう答えてください。")],
+  picked: [T("選んだ行の意味は？"), T("選んだ行が何を意味しているか、その前後で何が起きているかを説明してください。問題があるかどうかも教えてください。")],
 };
 
 let st = { enabled: false, provider: "none", how: [] };
@@ -51,17 +52,18 @@ function renderHead() {
   if (st.enabled) {
     m.textContent = `${PROVIDER[st.provider] || st.provider} · ${st.model}`;
     m.className = "tag info";
-    note.append(el("span", { textContent: "質問すると、下の「送る文脈」のログ（秘密情報らしい値は伏せ字）が " }),
+    note.append(el("span", { textContent: T("質問すると、下の「送る文脈」のログ（秘密情報らしい値は伏せ字）が ") }),
       el("b", { textContent: st.host || "?" }),
-      el("span", { textContent: st.local ? " に送られます（この機械・社内のネットワーク）。AI は読むだけで、VM を操作しません。"
-        : " に送られます（外部のサービス）。伏せ字は完全ではありません。AI は読むだけで、VM を操作しません。" }));
+      el("span", { textContent: st.local ? T(" に送られます（この機械・社内のネットワーク）。AI は読むだけで、VM を操作しません。")
+        : T(" に送られます（外部のサービス）。伏せ字は完全ではありません。AI は読むだけで、VM を操作しません。") }));
     if (!st.local) note.classList.add("ext");
   } else {
-    m.textContent = st.provider === "none" ? "未設定" : `${PROVIDER[st.provider] || st.provider} · 設定に誤り`;
+    m.textContent = st.provider === "none" ? T("未設定") : T("{0} · 設定に誤り", PROVIDER[st.provider] || st.provider);
     m.className = "tag";
     note.classList.add("off");
-    note.append(el("b", { textContent: st.error ? `AI を使えません: ${st.error}` : "AI は無効です（LV_AI=none）。ログは外部に送られません。" }),
-      el("ul", {}, ...(st.how || []).map((t) => el("li", { textContent: t }))));
+    note.append(el("b", { textContent: st.error ? T("AI を使えません: {0}", st.error) : T("AI は未設定です（ログはどこにも送られません）。") }),
+      el("details", {}, el("summary", { textContent: T("設定のしかた") }),
+        el("ul", {}, ...(st.how || []).map((t) => el("li", { textContent: t })))));
   }
   for (const id of ["#chat-q", "#chat-send", "#chat-explain", "#chat-cause", "#chat-picked"]) $(id).disabled = !st.enabled;
 }
@@ -74,16 +76,16 @@ export function contextChanged() {
   if (!ctx) return;
   const cap = st.max_lines || 400;
   const n = ctx.lines.length;
-  box.append(el("span", { className: "ctx-k", textContent: "送る文脈" }),
-    el("span", { textContent: `${ctx.label}（${ctx.vm}）・${ctx.range}${ctx.filter ? `・絞り込み: ${ctx.filter}` : ""}・` +
-      `表示中 ${n.toLocaleString("ja-JP")} 行${n > cap ? `（新しい側の最大 ${cap} 行）` : ""}` }));
+  box.append(el("span", { className: "ctx-k", textContent: T("送る文脈") }),
+    el("span", { textContent: T("{0}（{1}）・{2}{3}・", ctx.label, ctx.vm, ctx.range, ctx.filter ? T("・絞り込み: {0}", ctx.filter) : "") +
+      T("表示中 {0} 行{1}", n.toLocaleString(LOCALE), n > cap ? T("（新しい側の最大 {0} 行）", cap) : "") }));
   const k = ctx.selected.length;
   if (k) {
-    const b = el("button", { className: "sm", textContent: "選択を外す" });
+    const b = el("button", { className: "sm", textContent: T("選択を外す") });
     b.addEventListener("click", () => { host.clearPicks(); contextChanged(); });
-    box.append(el("span", { className: "ctx-sel", textContent: `・選んだ行 ${k} 行` }), b);
+    box.append(el("span", { className: "ctx-sel", textContent: T("・選んだ行 {0} 行", k) }), b);
   } else {
-    box.append(el("span", { className: "muted", textContent: "（ログの行をクリックすると、その行に注目させられます）" }));
+    box.append(el("span", { className: "muted", textContent: T("（ログの行をクリックすると、その行に注目させられます）") }));
   }
   $("#chat-picked").hidden = !k;
 }
@@ -98,20 +100,20 @@ function flash(text) {
 
 // ---------------------------------------------------------------- 表示: 発言
 function sentSummary(s) {
-  return `${s.target}・${s.range}・ログ ${s.lines} 行${s.lines < s.total ? `（表示中 ${s.total} 行の新しい側）` : ""}` +
-    `${s.selected ? `・選んだ行 ${s.selected} 行` : ""}・伏せ字済み${s.history ? `・前の会話 ${s.history} 件` : ""}`;
+  return T("{0}・{1}・ログ {2} 行{3}", s.target, s.range, s.lines, s.lines < s.total ? T("（表示中 {0} 行の新しい側）", s.total) : "") +
+    T("{0}・伏せ字済み{1}", s.selected ? T("・選んだ行 {0} 行", s.selected) : "", s.history ? T("・前の会話 {0} 件", s.history) : "");
 }
 
 function userEl(m) {
   const d = el("div", { className: "msg user" }, el("div", { className: "msg-body", textContent: m.label || m.content }));
   if (m.sent) {
     const det = el("details", { className: "sent", open: opened.has(m.id) },
-      el("summary", { textContent: `AI に送った内容: ${sentSummary(m.sent)}` }));
+      el("summary", { textContent: T("AI に送った内容: {0}", sentSummary(m.sent)) }));
     const fill = () => {
       if (!det.open || det.querySelector("pre")) return;
       det.append(m.sent.preview
         ? el("pre", { className: "sent-pre", textContent: m.sent.preview })
-        : el("div", { className: "muted", textContent: "（古い質問なので、送った中身は残していません）" }));
+        : el("div", { className: "muted", textContent: T("（古い質問なので、送った中身は残していません）") }));
     };
     det.addEventListener("toggle", () => { if (det.open) opened.add(m.id); else opened.delete(m.id); fill(); });
     fill();
@@ -122,18 +124,21 @@ function userEl(m) {
   return d;
 }
 
-// 見出しで「ログで確認できたこと」「推測」「次に確かめること」を見分け、続く段落に印を付ける
+// 見出しで「ログで確認できたこと」「推測」「次に確かめること」（中国語・英語の見出しも）を見分け、続く段落に印を付ける
 function markSections(body) {
   let mode = "";
   for (const n of [...body.children]) {
     if (/^H[1-4]$/.test(n.tagName)) {
       const t = n.textContent;
-      mode = /推測|推定|仮説/.test(t) ? "guess" : /確認できた|事実|分かったこと/.test(t) ? "fact" : /次に|確かめ/.test(t) ? "next" : "";
+      mode = /推測|推定|仮説|inferen|hypothes|likely cause/i.test(t) ? "guess"
+        : /確認できた|事実|分かったこと|確認到|confirmed|facts?\b/i.test(t) ? "fact"
+        : /次に|確かめ|接下來|next/i.test(t) ? "next" : "";
       if (mode) n.classList.add(`h-${mode}`);
+      if (mode === "fact" || mode === "guess") n.dataset.tag = mode === "fact" ? T("事実") : T("推測");
       continue;
     }
     if (mode) n.classList.add(`sec-${mode}`);
-    else if (n.tagName === "P" && /^\s*結論/.test(n.textContent)) n.classList.add("conclusion");
+    else if (n.tagName === "P" && /^\s*(結論|conclusion)/i.test(n.textContent)) n.classList.add("conclusion");
   }
 }
 
@@ -160,10 +165,10 @@ function markCites(body, m) {
       const res = list ? (byOrder ? list[i] : worst[ref]) : null;
       i++;
       const state = !list ? (m.pending ? "wait" : "none") : res && res.ok ? "ok" : "bad";
-      const label = { ok: `${ref} ✓`, bad: `${ref} 未確認`, wait: `${ref} …`, none: ref }[state];
+      const label = { ok: `${ref} ✓`, bad: T("{0} 未確認", ref), wait: `${ref} …`, none: ref }[state];
       const chip = el("button", { className: `cite ${state}`, textContent: label, type: "button",
-        title: { ok: `${res?.why || ""}。クリックでログのこの行へ移動`, bad: `${res?.why || "照合できません"}（AI の書いた引用が、送ったログで確認できません）`,
-          wait: "回答の後で、送ったログと照合します", none: "照合していません（停止・失敗した回答）" }[state] });
+        title: { ok: T("{0}。クリックでログのこの行へ移動", res?.why || ""), bad: T("{0}（AI の書いた引用が、送ったログで確認できません）", res?.why || T("照合できません")),
+          wait: T("回答の後で、送ったログと照合します"), none: T("照合していません（停止・失敗した回答）") }[state] });
       chip.addEventListener("click", () => jump(m, ref));
       frag.append(chip);
       last = mm.index + mm[0].length;
@@ -176,10 +181,10 @@ function markCites(body, m) {
 
 function jump(m, ref) {
   const raw = (m.refs || {})[ref];
-  if (raw == null) { flash(`${ref} は送ったログにありません。`); return; }
+  if (raw == null) { flash(T("{0} は送ったログにありません。", ref)); return; }
   const r = host.reveal(raw);
-  if (r === "filtered") flash(`${ref} の行は、いまの絞り込みで隠れています。絞り込みを外してください。`);
-  else if (!r) flash(`${ref} の行は、いまの表示にありません（再読込・期間の変更で入れ替わった可能性があります）。`);
+  if (r === "filtered") flash(T("{0} の行は、いまの絞り込みで隠れています。絞り込みを外してください。", ref));
+  else if (!r) flash(T("{0} の行は、いまの表示にありません（再読込・期間の変更で入れ替わった可能性があります）。", ref));
 }
 
 function aiEl(m, isLast) {
@@ -187,20 +192,20 @@ function aiEl(m, isLast) {
   if (m.content) {
     body.innerHTML = mdToHtml(m.content);
     markSections(body);
-  } else if (m.pending) body.append(el("span", { className: "muted", textContent: "考えています…" }));
+  } else if (m.pending) body.append(el("span", { className: "muted", textContent: T("考えています…") }));
   const d = el("div", { className: `msg ai${m.error ? " bad" : ""}` }, body);
   const n = m.content ? markCites(body, m) : 0;
   if (m.cites && m.content) {
     const bad = m.cites.filter((c) => !c.ok).length;
     d.append(el("div", { className: `cite-sum${bad || !n ? " warn" : ""}`, textContent: !m.cites.length
-      ? "根拠の行の引用がありません。内容はログで確かめてください。"
-      : `根拠の引用 ${m.cites.length} 件: 送ったログと一致 ${m.cites.length - bad} 件${bad ? `・未確認 ${bad} 件（AI の書き誤りの可能性）` : ""}` }));
+      ? T("根拠の行の引用がありません。内容はログで確かめてください。")
+      : T("根拠の引用 {0} 件: 送ったログと一致 {1} 件{2}", m.cites.length, m.cites.length - bad, bad ? T("・未確認 {0} 件（AI の書き誤りの可能性）", bad) : "") }));
   }
   if (m.error) d.append(el("div", { className: "msg-err", textContent: m.error }));
   if (m.note) d.append(el("div", { className: "msg-note", textContent: m.note }));
   if (isLast && !busy && st.enabled) {
-    const regen = el("button", { className: "sm", textContent: "↻ 再生成", title: "同じ質問を、いまの表示中のログでもう一度送ります" });
-    const edit = el("button", { className: "sm", textContent: "✎ 質問を直す", title: "この質問と回答を消し、質問を入力欄に戻します" });
+    const regen = el("button", { className: "sm", textContent: T("↻ 再生成"), title: T("同じ質問を、いまの表示中のログでもう一度送ります") });
+    const edit = el("button", { className: "sm", textContent: T("✎ 質問を直す"), title: T("この質問と回答を消し、質問を入力欄に戻します") });
     regen.addEventListener("click", () => retry(false));
     edit.addEventListener("click", () => retry(true));
     d.append(el("div", { className: "msg-acts" }, regen, edit));
@@ -216,13 +221,13 @@ function render() {
   const msgs = key ? convo(key) : [];
   if (!msgs.length) {
     box.append(el("div", { className: "chat-empty", textContent: st.enabled
-      ? "表示中のログについて質問できます。下の「このログを説明」「エラーの原因は？」から始められます。回答の [L12] の札を押すと、根拠の行に移動します。会話はシステムごとに、このタブを閉じるまで残ります。"
-      : "AI を有効にすると、ここで質問できます。" }));
+      ? T("表示中のログについて質問できます。回答の [L12] を押すと根拠の行へ移動します。会話はタブを閉じるまで残ります。")
+      : T("AI を有効にすると、ここで質問できます。") }));
   }
   msgs.forEach((m, i) => box.append(m.role === "user" ? userEl(m) : aiEl(m, i === msgs.length - 1)));
   box.scrollTop = stick || busy ? box.scrollHeight : top;
   const sending = !!busy && busy.key === key;
-  $("#chat-send").textContent = sending ? "停止" : "送信";
+  $("#chat-send").textContent = sending ? T("停止") : T("送信");
   $("#chat-send").disabled = !st.enabled || (!!busy && !sending);
 }
 
@@ -245,7 +250,7 @@ function pickLines(lines, cap, preferErrors) {
     }
     if (keep.size) {
       const idx = [...keep].sort((a, b) => a - b).slice(-cap);
-      return { lines: idx.map((i) => lines[i]), how: "エラー・警告の行とその前後" };
+      return { lines: idx.map((i) => lines[i]), how: T("エラー・警告の行とその前後") };
     }
   }
   return { lines: lines.slice(-cap), how: "" };
@@ -275,7 +280,7 @@ async function send(label, question, preferErrors = false) {
   const myKey = key;
   const msgs = convo(myKey);
   if (!ctx || !ctx.lines.length && !ctx.selected.length) {
-    msgs.push({ role: "user", label, content: question }, { role: "assistant", content: "", error: "表示中のログがありません（読み込みを待つか、絞り込みを外してください）。" });
+    msgs.push({ role: "user", label, content: question }, { role: "assistant", content: "", error: T("表示中のログがありません（読み込みを待つか、絞り込みを外してください）。") });
     saveConvo(myKey, msgs);
     render();
     return;
@@ -283,7 +288,7 @@ async function send(label, question, preferErrors = false) {
   const picked = pickLines(ctx.lines, st.max_lines, preferErrors);
   const history = msgs.filter((m) => !m.error && m.content).map((m) => ({ role: m.role, content: m.content }));
   const user = { role: "user", id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, label, content: question, preferErrors,
-    note: `ログ ${picked.lines.length} 行${ctx.selected.length ? `・選んだ行 ${ctx.selected.length} 行` : ""}を送信中…` };
+    note: T("ログ {0} 行{1}を送信中…", picked.lines.length, ctx.selected.length ? T("・選んだ行 {0} 行", ctx.selected.length) : "") };
   const ans = { role: "assistant", content: "", pending: true };
   msgs.push(user, ans);
   saveConvo(myKey, msgs);
@@ -304,7 +309,7 @@ async function send(label, question, preferErrors = false) {
       method: "POST", headers: { "Content-Type": "application/json" }, signal: ctrl.signal,
       body: JSON.stringify({ host: ctx.hid, kind: ctx.kind, target: ctx.target, question, history,
         lines: picked.lines, total_lines: ctx.lines.length, selected: ctx.selected,
-        context: { range: ctx.range, filter: ctx.filter, note: picked.how ? `ログが多いため${picked.how}を送っています` : "" } }),
+        context: { range: ctx.range, filter: ctx.filter, note: picked.how ? T("ログが多いため{0}を送っています", picked.how) : "" } }),
     });
     if (!r.ok || !(r.headers.get("Content-Type") || "").startsWith("text/event-stream")) {
       const j = await r.json().catch(() => ({}));
@@ -316,14 +321,14 @@ async function send(label, question, preferErrors = false) {
           used = data;
           sent = data.sent;
           if (data.provider !== st.provider || data.model !== st.model) refreshStatus();   // サーバーの設定が変わっていた
-          user.sent = { target: `${ctx.label}（${ctx.vm}）`, range: ctx.range, lines: sent.lines, total: sent.total,
+          user.sent = { target: T("{0}（{1}）", ctx.label, ctx.vm), range: ctx.range, lines: sent.lines, total: sent.total,
             selected: sent.selected, history: sent.history, preview: data.preview };
           delete user.note;
         } else if (event === "text") {
           ans.content += data;
         } else if (event === "done") {
-          const tok = data.output_tokens != null ? `・出力 ${data.output_tokens} トークン` : "";
-          ans.note = `${PROVIDER[used.provider] || used.provider} · ${data.served_model || used.model}・${data.elapsed} 秒${tok}`;
+          const tok = data.output_tokens != null ? T("・出力 {0} トークン", data.output_tokens) : "";
+          ans.note = T("{0} · {1}・{2} 秒{3}", PROVIDER[used.provider] || used.provider, data.served_model || used.model, data.elapsed, tok);
           ans.cites = data.cites || [];
           // 引用の番号 → 画面のログの元の行（クリックで移動するため）
           ans.refs = {};
@@ -338,14 +343,14 @@ async function send(label, question, preferErrors = false) {
         }
         update();
       });
-      if (!ans.content && !ans.error) fail("応答が途中で切れました（何も受け取っていません）。");
+      if (!ans.content && !ans.error) fail(T("応答が途中で切れました（何も受け取っていません）。"));
     }
   } catch (e) {
-    if (e.name === "AbortError") ans.note = "（停止しました。根拠の照合はしていません）";
-    else fail(`通信に失敗しました: ${e}`);
+    if (e.name === "AbortError") ans.note = T("（停止しました。根拠の照合はしていません）");
+    else fail(T("通信に失敗しました: {0}", e));
   } finally {
     ans.pending = false;
-    if (user.note) user.note = user.note.replace("送信中…", "送ろうとしました");
+    if (user.note) user.note = user.note.replace(T("送信中…"), T("送ろうとしました"));
     busy = null;
     saveConvo(myKey, msgs);
     render();
