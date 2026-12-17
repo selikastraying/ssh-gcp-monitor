@@ -4,6 +4,7 @@ VM ログビューア（読み取り専用）の HTTP サーバー。標準ラ�
 - config/hosts.json の VM に SSH で入り、決められた読み取りコマンドだけを実行する。
   ログを読めるのは、調査結果（data/inventory）に載っているコンテナ・systemd サービス・ログファイルだけ。
 - Google Cloud はログインしたユーザーの権限で一覧し、起動・停止は名前の入力で確認してから行う（gcp.py）。
+- AI への質問（任意、ai.py）は、伏せ字にしたログを利用者が設定したプロバイダに送り、応答を SSE で流す。
 """
 import json
 import os
@@ -16,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import access
+import ai
 import gcp
 import health
 import inventory as inv
@@ -209,6 +211,7 @@ class Handler(BaseHTTPRequestHandler):
             if p.startswith("/api/gcp/"):
                 return self.gcp_get(p[len("/api/gcp/"):], qs)
             routes = {
+                "/api/ai/status": lambda: self._json(200, ai.status()),
                 "/api/hosts": lambda: self._json(200, host_list()),
                 "/api/overview": lambda: self._json(200, overview()),
                 "/api/logs": lambda: self.api_logs(qs),
@@ -236,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = parse_qs(u.query)
         p = u.path
         try:
-            body = self._body()
+            body = self._body(2_000_000 if p == "/api/ai/chat" else 100_000)
         except (ValueError, json.JSONDecodeError) as e:
             return self._json(400, {"error": f"JSON を読めません: {e}"})
         if p.startswith("/api/gcp/"):
@@ -248,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/access/run": lambda: self.start_job(access.JOB, lambda: access.run_all(load_hosts())),
             "/api/metrics/run": lambda: self.start_job(metrics.JOB, lambda: metrics.sample_all(load_hosts())),
             "/api/notify/test": self.api_notify_test,
+            "/api/ai/chat": lambda: self.api_ai_chat(body),
         }
         if p in routes:
             return routes[p]()
@@ -410,6 +414,47 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001
             return self._json(400, {"error": f"{type(e).__name__}: {e}"})
         self._json(200, {"ok": True, "status": code})
+
+    # --- AI への質問
+    def api_ai_chat(self, body):
+        st = ai.status()
+        if not st["enabled"]:
+            return self._json(503, {"error": f"AI は未設定です{'（' + st['error'] + '）' if st.get('error') else ''}",
+                                    "provider": st["provider"], "how": st.get("how", [])})
+        if not isinstance(body, dict):
+            return self._json(400, {"error": "JSON のオブジェクトで送ってください"})
+        hid, kind, target = (str(body.get(k) or "") for k in ("host", "kind", "target"))
+        hosts = load_hosts()
+        data = inv.load_inventory(hid) if hid in hosts else None
+        if data is None or (kind, target) not in inv.systems_for(hid, data)[1]:
+            return self._json(400, {"error": f"一覧にない対象: host={hid!r} kind={kind!r} target={target!r}"})
+        item = next((it for g in inv.systems_for(hid, data)[0] for it in g["items"]
+                     if it["kind"] == kind and it["target"] == target), {})
+        ctx = {k: str(v)[:200] for k, v in (body.get("context") or {}).items() if k in ("range", "filter", "note")} \
+            if isinstance(body.get("context"), dict) else {}
+        body["context"] = dict(ctx, vm=hosts[hid]["host"], system=item.get("label") or target, kind=kind, image=item.get("image") or "")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        gen = ai.stream(body)
+        try:
+            for kind_, value in gen:
+                self._sse(kind_, value)
+        except ai.AiError as e:
+            self._sse("fail", str(e))
+        except (BrokenPipeError, ConnectionResetError):
+            pass   # 画面で「停止」された
+        except Exception as e:  # noqa: BLE001  通信の途中の切断・時間切れなど
+            log("ai", f"失敗: {type(e).__name__}")
+            try:
+                self._sse("fail", f"{type(e).__name__}: {ai.redact(str(e))[:300]}")
+            except OSError:
+                pass
+        finally:
+            gen.close()
 
     # --- Google Cloud
     def _gcp(self, fn):

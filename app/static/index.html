@@ -43,6 +43,7 @@
       </nav>
     </div>
     <section id="pane-log" class="pane">
+     <div id="logcol">
       <div id="bar">
         <div class="controls">
           <label>範囲
@@ -59,6 +60,7 @@
           </label>
           <button id="reload">再読込</button>
           <label class="tog"><input type="checkbox" id="follow"> 追いかける</label>
+          <button id="chat-toggle" class="chat-toggle" title="右の AI の欄を開く / 閉じる">💬 AI</button>
         </div>
         <div class="controls">
           <input id="filter" type="search" placeholder="絞り込み（文字列）">
@@ -71,6 +73,26 @@
         <div id="status"></div>
       </div>
       <div id="log" class="wrap"></div>
+     </div>
+      <aside id="chat" aria-label="AI に質問">
+        <div class="chat-head">
+          <b>💬 AI に質問</b><span id="chat-model" class="tag"></span>
+          <button id="chat-clear" class="sm" title="このシステムの会話を消します">会話を消す</button>
+        </div>
+        <div id="chat-note" class="chat-note"></div>
+        <div id="chat-log" class="chat-log"></div>
+        <div id="chat-flash" class="chat-flash" hidden></div>
+        <div id="chat-ctx" class="chat-ctx" title="質問すると、この文脈が自動で AI に送られます"></div>
+        <div class="chat-quick">
+          <button id="chat-explain" class="sm">このログを説明</button>
+          <button id="chat-cause" class="sm">エラーの原因は？</button>
+          <button id="chat-picked" class="sm" hidden>選んだ行の意味は？</button>
+        </div>
+        <div class="chat-input">
+          <textarea id="chat-q" rows="3" placeholder="表示中のログについて質問（Enter で送信・Shift+Enter で改行）"></textarea>
+          <button id="chat-send" class="primary-btn">送信</button>
+        </div>
+      </aside>
     </section>
     <section id="pane-access" class="pane"><article id="access" class="doc"></article></section>
     <section id="pane-metrics" class="pane"><article id="metrics" class="doc"></article></section>

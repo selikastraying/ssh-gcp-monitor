@@ -3,6 +3,7 @@ import { $, $$, api, bytes, el, fmtTime, helpBox, num } from "./util.js";
 import { A, barChart, legendEl, lineChart, tableEl } from "./charts.js";
 import { findItem, go, targetHash } from "./state.js";
 import { mdToHtml } from "./md.js";
+import * as chat from "./chat.js";
 
 const MAX_KEEP = 20000;
 const ERR = /\b(error|err|fatal|critical|panic|exception|traceback|failed|failure)\b/i;
@@ -23,6 +24,8 @@ let cur = null;      // { hid, kind, target, item, host, tab }
 let es = null;
 let allLines = [];
 let token = 0;
+const picked = new Set();      // AI に注目させる行（クリックで選ぶ）
+const lineOf = new WeakMap();  // 表示した行の要素 → 元の行
 
 export function show(parts, q) {
   const [hid, kind, target, tabIn = "log"] = parts;
@@ -46,6 +49,7 @@ export function show(parts, q) {
   }
   for (const p of $$("#view-target .pane")) p.classList.toggle("on", p.id === `pane-${tab}`);
   if (range) setRange(range);
+  chat.setTarget(key);
   if (tab === "log" && (changed || range || !allLines.length)) start();
   if (tab !== "log") stopFollow();
   if (tab === "access") loadAccess();
@@ -102,6 +106,7 @@ function start() {
   if (!cur) return;
   stopFollow();
   allLines = [];
+  picked.clear();
   renderAll();
   if ($("#follow").checked) startFollow(); else fetchLogs();
 }
@@ -175,6 +180,8 @@ function lineEl(line) {
   const cls = ERR.test(rest) ? "e" : WARN.test(rest) ? "w" : "";
   div.append(cls ? el("span", { className: cls, textContent: body }) : body);
   if (body !== rest) div.classList.add("json");
+  if (picked.has(line)) div.classList.add("pick");
+  lineOf.set(div, line);
   return div;
 }
 
@@ -219,6 +226,25 @@ function renderAll() {
   for (const line of shown) frag.append(lineEl(line));
   if (!shown.length && allLines.length) frag.append(el("div", { className: "empty", textContent: "絞り込みに一致する行がありません" }));
   log.append(frag);
+  ctxSoon();
+}
+
+// AI の欄の「送る文脈」を更新する（追いかけ中は行が届くたびに呼ばれるので、まとめて 1 回にする）
+let ctxFrame = 0;
+const ctxSoon = () => { if (!ctxFrame) ctxFrame = requestAnimationFrame(() => { ctxFrame = 0; chat.contextChanged(); }); };
+
+// AI の回答の根拠の行へ移動して光らせる。true / "filtered"（絞り込みで隠れている）/ false（表示に無い）
+function reveal(raw) {
+  if (!allLines.includes(raw)) return false;
+  if (!matches(raw)) return "filtered";
+  if ($("#patterns").checked) { $("#patterns").checked = false; renderAll(); }
+  const d = $$("#log .l").find((x) => lineOf.get(x) === raw);
+  if (!d) return false;
+  d.scrollIntoView({ block: "center" });
+  d.classList.toggle("flash", false);
+  void d.offsetWidth;   // アニメーションをやり直す
+  d.classList.add("flash");
+  return true;
 }
 
 const scrollBottom = () => { const l = $("#log"); l.scrollTop = l.scrollHeight; };
@@ -236,11 +262,32 @@ function appendLines(arr, forceScroll) {
     const frag = document.createDocumentFragment();
     for (const line of arr) if (matches(line)) frag.append(lineEl(line));
     log.append(frag);
+    ctxSoon();
   }
   if (stick) scrollBottom();
 }
 
+// AI の欄に渡す: 表示中（絞り込み後）の行と、選んだ行
+function logContext() {
+  if (!cur) return null;
+  const r = $("#range");
+  const range = r.value === "custom" ? `${$("#since").value || "?"} 〜 ${$("#until").value || "現在"}`
+    : `${r.selectedOptions[0].textContent}（最大 ${$("#lines").value} 行）`;
+  const f = [$("#filter").value.trim() && `文字列「${$("#filter").value.trim()}」を含む行`, $("#onlyerr").checked && "ERROR/WARN の行だけ"].filter(Boolean);
+  return { hid: cur.hid, kind: cur.kind, target: cur.target, label: cur.item.label, vm: cur.host.host, lines: allLines.filter(matches),
+    selected: allLines.filter((l) => picked.has(l)).filter((l, i, a) => a.indexOf(l) === i), range, filter: f.join("・") };
+}
+
 export function bindLogControls() {
+  chat.init({ context: logContext, reveal, clearPicks: () => { picked.clear(); for (const d of $$("#log .l.pick")) d.classList.remove("pick"); } });
+  $("#log").addEventListener("click", (e) => {
+    const d = e.target.closest(".l");
+    if (!d || !lineOf.has(d) || String(window.getSelection() || "")) return;   // 文字を選んでいるときは選択にしない
+    const line = lineOf.get(d);
+    if (picked.has(line)) picked.delete(line); else picked.add(line);
+    for (const x of $$("#log .l")) if (lineOf.get(x) === line) x.classList.toggle("pick", picked.has(line));
+    chat.contextChanged();
+  });
   let timer;
   $("#filter").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(renderAll, 150); });
   for (const id of ["#onlyerr", "#localtime", "#patterns", "#pretty"]) $(id).addEventListener("change", renderAll);

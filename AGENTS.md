@@ -20,6 +20,8 @@
 7. Google へのログインはユーザー本人がブラウザで行います。トークンや `data/gcp/`・ADC ファイルの中身を表示・コピーしません。
 8. **この機械へのインストールは `bootstrap.sh` を通します。** 先に確認だけ実行して「入れるもの・実行するコマンド」をユーザーに見せ、承認を 1 回得てから `--install` します。
    パスワード（sudo・Homebrew の導入）や画面での同意が要る手順は、表示されたコマンドをユーザー本人に実行してもらいます。パスワードを尋ねたり入力したりしません。
+9. **ログ画面の AI の API キー（`LV_ANTHROPIC_API_KEY`・`LV_AI_KEY`）は、利用者本人が `.env` に書きます。エージェントはキーを尋ねない・入力しない・表示しない。**
+   `.env` の中身を出力せず、キーを作る・取得する操作もしません。設定を手伝うときは、書く変数名と値の形（例 `LV_AI=anthropic`）を示すだけにします。
 
 ## 1. インストール
 
@@ -111,6 +113,16 @@ python3 hostctl.py gcp login
 - 起動・停止を使わないなら `--readonly` を付けます（迷ったらユーザーに聞く）。
 - 終わったら `python3 hostctl.py gcp status` で「ログイン済み」を確かめ、MCP の `gcp_projects` で見えるプロジェクトを示します。
 
+## 4-2. ログ画面の AI（任意）
+
+ユーザーが画面の「AI に質問」を使いたいと言った場合（README の「AI に質問する」）:
+
+- `LV_AI` は `none`（既定）/ `anthropic` / `openai-compatible`。どれを使うか、外部の API にログを送ってよいかはユーザーに確認します。
+- `anthropic` は API キーを使います。`ant auth login` のトークンはコンテナにコピーしないでください（対象外）。
+- `openai-compatible` で同じ機械の LLM（Ollama など）を使うときは `LV_AI_BASE_URL=http://host.docker.internal:<ポート>/v1`。
+- キーは 0-9 に従い、ユーザー本人が `.env` に書きます。書いたら `docker compose up -d` を実行し、`GET /api/ai/status` の `enabled` が true か確かめます（キーは返りません）。
+- AI には道具を渡していません。VM や Google Cloud を変える機能を足さないでください（7 を参照）。
+
 ## 5. 使い方（質問への答え方）
 
 | ユーザーの質問 | 使うツール |
@@ -150,6 +162,8 @@ python3 hostctl.py gcp login
 | `GET /api/overview` | 概要画面のデータ |
 | `GET /api/gcp/status` `projects` `inventory?project=` `logs?project=&kind=&name=` | Google Cloud（読み取り） |
 | `POST /api/gcp/action`（JSON: project・kind・action・name・zone・confirm） | Google Cloud の起動・停止（0-6） |
+| `GET /api/ai/status` | 画面の AI の設定（プロバイダ・モデル・送り先のホスト。キーは含まない） |
+| `POST /api/ai/chat`（JSON: host・kind・target・question・lines・selected・history） | AI への質問（SSE: `meta`・`text`・`done`・`fail`。費用がかかるので、ユーザーに頼まれたときだけ） |
 
 ## 6. 更新・削除
 
@@ -170,5 +184,7 @@ git pull && python3 hostctl.py setup
 - サーバーは Python 標準ライブラリだけで書かれています（依存を増やさない）。VM で動くスクリプト（`app/*_remote.py`）は VM の `python3` で動くので、古い Python（3.8）でも動く書き方にします。
 - VM に送るコマンドは読み取りだけにします。書き込み・起動・停止を加えないでください。Google Cloud の操作を増やすときは、`gcp.ACTIONS` に加え、名前の確認と監査記録を必ず通します。
 - 画面は `app/static/` の ES モジュールです（ビルドなし・外部ライブラリなし。CSP で外部スクリプトは読み込めません）。
+- AI への質問（`app/ai.py`）は標準ライブラリの `urllib` で各社の HTTP API を直接呼びます（SDK を入れない）。送るログは必ず `redact.py` を通して上限を付け、AI には道具（tool）を渡しません。
+  確認は本物のキーを使わず、Anthropic 形式・OpenAI 互換形式の SSE を返す偽サーバーを手元に立てて `LV_ANTHROPIC_BASE_URL`・`LV_AI_BASE_URL` をそこに向けます。空の応答は失敗として扱います。
 - 変更後は `docker compose up -d --build` で反映し、画面と MCP（`python3 mcp_server.py` に JSON-RPC を流す）で確認します。
 - `config/`・`data/`・`docs/`・`.env` など `.gitignore` に載っているものは、IP・社内の名前・トークンを含むのでコミットしません。

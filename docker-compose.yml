@@ -17,7 +17,22 @@ services:
       LV_GCP_CLIENT_ID: "${LV_GCP_CLIENT_ID:-}"
       LV_GCP_CLIENT_SECRET: "${LV_GCP_CLIENT_SECRET:-}"
       LV_GCP_READONLY: "${LV_GCP_READONLY:-}"
+      # AI への質問（任意。既定 none）。キーは .env にだけ書く（README の「AI に質問する」）
+      LV_AI: "${LV_AI:-none}"
+      LV_AI_MODEL: "${LV_AI_MODEL:-}"
+      LV_ANTHROPIC_API_KEY: "${LV_ANTHROPIC_API_KEY:-}"
+      LV_ANTHROPIC_BASE_URL: "${LV_ANTHROPIC_BASE_URL:-}"
+      LV_AI_BASE_URL: "${LV_AI_BASE_URL:-}"
+      LV_AI_KEY: "${LV_AI_KEY:-}"
+      LV_AI_EFFORT: "${LV_AI_EFFORT:-}"
+      LV_AI_FALLBACK: "${LV_AI_FALLBACK:-}"
+      LV_AI_MAX_LINES: "${LV_AI_MAX_LINES:-400}"
+      LV_AI_MAX_CHARS: "${LV_AI_MAX_CHARS:-40000}"
+      LV_AI_MAX_TOKENS: "${LV_AI_MAX_TOKENS:-16000}"
       TZ: "${LV_TZ:-UTC}"
+    extra_hosts:
+      # 手元で動かす LLM（Ollama など）に host.docker.internal で届くようにする（Linux 用。Docker Desktop では元から使える）
+      - "host.docker.internal:host-gateway"
     volumes:
       # SSH の鍵は hosts.json に載っている分だけを docker-compose.override.yml（hostctl.py が生成）で渡す
       - ${HOME}/.ssh/known_hosts:/ssh/known_hosts:ro
